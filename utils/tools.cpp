@@ -6197,11 +6197,13 @@ void usage_iqtree(char* argv[], bool full_command) {
     << endl << "MODEL PARAMETER OPTIMISATION (ANALYTICAL GRADIENTS):" << endl
     << "  --analytical-gradients   Exact-gradient EM+BFGS optimisation of model parameters" << endl
     << "                           (reversible models and mixtures; others use the default)" << endl
+    << "                           With -p/-q: only for --model-joint on a fixed tree" << endl
     << "  --ag-start warm|cold     Warm start from C-series profiles (default) or random" << endl
-    << "  --start-points warm|cold -S --model-joint GTR20+Fk: one start for all partitions," << endl
+    << "  --start-points warm|cold --model-joint GTR20+Fk: one start for all partitions," << endl
     << "                           C-series profiles + LG (warm) or random profiles +" << endl
     << "                           POISSON (cold, default)" << endl
-    << "  --loop-model NUM         Max. rounds of -S --model-joint (default: 100)" << endl
+    << "  --loop-model NUM         Max. rounds of -S/-Q --model-joint (default: 100);" << endl
+    << "                           with -p/-q the limit is -nparam NUM (NUM-1 rounds)" << endl
     << "  --ag-udm-name NAME       Above C60, warm-start from NAME's profiles (via -mdef)" << endl
     << "  --ag-multistart NUM      Multi-start candidates (default: 0 = off; -1 for auto)" << endl
     << "  --ag-cascade on|off      Coarser EM warm-up passes before the target (default: off)" << endl

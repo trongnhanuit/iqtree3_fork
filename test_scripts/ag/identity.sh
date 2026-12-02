@@ -84,6 +84,8 @@ CMDS=(
   # -S (one tree per partition) and the linked profile-mixture step of mixture_maker
   "ex_part_S|-s $EX/example.phy -S $EX/example.nex -m GTR+G -nt 1 -seed $SEED"
   "jt_linked_mix|-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FMIX{C10pi1,C10pi2} --link-exchange-rates -mfopt --gtr20-model LG -n 0 --loop-model 1 -me 1 -nt 1 -seed $SEED"
+  # the linked step under -p (edge-linked partitions)
+  "jt_p_linked|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FO --gtr20-model LG -n 0 -nparam 2 -me 1 -nt 1 -seed $SEED"
 )
 if [ "$FULL" = "1" ]; then CMDS+=(
   "aa_lg_f4_r4|-s $EX/aa_example.phy -m LG+F4+R4 -nt 1 -seed $SEED"

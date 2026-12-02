@@ -26,7 +26,8 @@
 #              partitions at 4 threads
 #   joint      -S --model-joint with a linked profile mixture (mixture_maker): the run
 #              completes, the per-partition step leaves the linked model alone, and
-#              every partition ends with the same linked model
+#              every partition ends with the same linked model; under -p and -q the
+#              analytic linked step runs on a fixed tree and falls back otherwise
 #
 # Cases run in parallel, at most N processes at a time (default: half the cores).
 # Exit code 0 = all cases passed, 1 = a failure, 2 = usage.
@@ -625,7 +626,49 @@ robust_j_continue() {   # the round-limit warning's command continues from the t
     echo "  continuation: PASS"
 }
 
-JOINT=(j_linked j_start_points j_gradcheck j_determinism j_quality j_continue)
+# edge-linked partitions: the analytic linked step runs under -p and -q on a fixed tree
+EDGE_ARGS="-s $WD/turtle_aa.fasta -m LG+G4 -n 0 -nt 1 -seed $SEED"
+edge_gradcheck() {   # prefix: exit 0 and no failed component
+    local rc=$?
+    echo "  $1: exit $rc, $(grep -m1 -E "GRADCHECK joint|ERROR|Assertion" $1.stdout | cut -c1-150)"
+    [ "$rc" = "0" ] && grep -q "GRADCHECK joint .* n_fail=0" $1.stdout
+}
+robust_j_edge_linked() {
+    local pt p rc
+    # shellcheck disable=SC2086
+    "$BIN" $EDGE_ARGS -p "$WD/turtle_aa.nex" --model-joint GTR20+FO --gtr20-model LG --prefix a -redo --ag-gradient-check-only > a.stdout 2>&1
+    edge_gradcheck a || return 1
+    for pt in -p -q; do
+        p=${pt#-}
+        # shellcheck disable=SC2086
+        "$BIN" $EDGE_ARGS $pt "$WD/turtle_aa.nex" --model-joint GTR20+F2 --start-points cold --prefix b_$p -redo \
+            --analytical-gradients --ag-gradient-check-only > b_$p.stdout 2>&1
+        edge_gradcheck b_$p || return 1
+        # two rounds (-nparam 3; -nparam 1 would give none)
+        # shellcheck disable=SC2086
+        "$BIN" $EDGE_ARGS $pt "$WD/turtle_aa.nex" --model-joint GTR20+F2 --start-points cold -nparam 3 --prefix c_$p -redo \
+            --analytical-gradients > c_$p.stdout 2>&1 || { echo "  $pt training failed: $(grep -m1 -E "ERROR|Assertion" c_$p.stdout)"; return 1; }
+        [ "$(grep -c "^Start points (cold" c_$p.stdout)" = "1" ] || { echo "  $pt: start points not applied once"; return 1; }
+        [ "$(grep "AG joint: step" c_$p.stdout | grep -c "fd fallbacks 0")" = "2" ] || { echo "  $pt: not two clean analytic joint steps"; return 1; }
+        ! grep -q "(entry restored)" c_$p.stdout || { echo "  $pt: a joint step was restored"; return 1; }
+        [ -s c_$p.mm.nex ] || { echo "  $pt: no .mm.nex"; return 1; }
+        echo "  $pt training: 2 analytic joint steps, $(grep "Current log-likelihood at step" c_$p.stdout | tail -1)"
+    done
+    # -q with a re-estimated +R: the standard optimizer's stop, before any joint step
+    "$BIN" -s "$WD/turtle_aa.fasta" -q "$WD/turtle_aa.nex" -m LG+R2 --model-joint GTR20+FO --gtr20-model LG -n 0 -nparam 2 -nt 1 -seed $SEED \
+        --prefix e -redo --analytical-gradients > e.stdout 2>&1
+    rc=$?
+    [ "$rc" != "0" ] && grep -q "Unsupported -spj" e.stdout || { echo "  -q with +R: expected the 'Unsupported -spj' stop (exit $rc)"; return 1; }
+    ! grep -q "AG joint" e.stdout || { echo "  -q with +R ran a joint step before the stop"; return 1; }
+    # a tree search: the flag falls back with the warning
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+G4 --model-joint LG+FO -n 1 -nparam 2 -nt 1 -seed $SEED --prefix d -redo \
+        --analytical-gradients > d.stdout 2>&1 || { echo "  -p tree-search run failed"; return 1; }
+    grep -q "not applicable to edge-linked partition models" d.stdout || { echo "  -p tree search: no fallback warning"; return 1; }
+    ! grep -q "AG joint" d.stdout || { echo "  -p tree search used the analytic step"; return 1; }
+    echo "  edge-linked partitions: PASS"
+}
+
+JOINT=(j_linked j_start_points j_gradcheck j_determinism j_quality j_continue j_edge_linked)
 
 throttle() { while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$MAXJOBS" ]; do sleep 1; done; }
 

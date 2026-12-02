@@ -776,8 +776,7 @@ double PartitionModel::optimizeLinkedModel(bool write_info, double gradient_epsi
     // --analytical-gradients (mixture_maker): the summed analytic gradient replaces finite
     // differences; this returns before the code below, whose getVariables() would undo it
     Params &params = Params::getInstance();
-    if ((params.analytical_gradients || params.ag_gradient_check_only) &&
-        params.partition_type != BRLEN_SCALE && params.partition_type != BRLEN_FIX) {
+    if (params.analytical_gradients || params.ag_gradient_check_only) {
         LinkedGradientOptimizer *&opt = linked_ag[model->getName()];
         if (!opt) opt = new LinkedGradientOptimizer((PhyloSuperTree*)site_rate->getTree(), model->getName());
         string why = opt->prepare();

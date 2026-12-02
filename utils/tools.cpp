@@ -5756,12 +5756,13 @@ void parseArg(int argc, char *argv[], Params &params) {
     if (params.optimize_linked_gtr && params.model_name.find("GTR") == string::npos && params.model_joint.find("GTR") == string::npos)
         outError("Must have either GTR or GTR20 as part of the model when using --link-exchange-rates.");
 
-    // Edge-linked partition models (-p/-spp, -q/-spj) never reach the model-optimisation
-    // funnel that hosts the analytical-gradient pipeline (PartitionModelPlen calls
-    // optimizeParametersOnly per partition); warn once here and fall back, never exit.
+    // Edge-linked partition models (-p/-spp, -q/-spj) host the analytical-gradient pipeline
+    // only in the linked-model step (--model-joint) and only on a fixed tree; otherwise
+    // warn once here and fall back, never exit.
     if (params.analytical_gradients && params.partition_file &&
-        (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX)) {
-        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q); using the standard optimizer.");
+        (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX) &&
+        !(params.link_model && params.min_iterations == 0)) {
+        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q) without --model-joint and a fixed tree (-te); using the standard optimizer.");
         params.analytical_gradients = false;
     }
 

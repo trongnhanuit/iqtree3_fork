@@ -6209,7 +6209,7 @@ void usage_iqtree(char* argv[], bool full_command) {
     << "                           With -p/-q: only for --model-joint on a fixed tree" << endl
     << "  --ag-start warm|cold     Warm start from C-series/UDM profiles (default) or random" << endl
     << "  --start-points warm|cold --model-joint GTR20+Fk: one start for all partitions," << endl
-    << "                           C-series profiles + LG (warm) or random profiles +" << endl
+    << "                           C-series/UDM profiles + LG (warm) or random profiles +" << endl
     << "                           POISSON (cold, default)" << endl
     << "  --loop-model NUM         Max. rounds of -S/-Q --model-joint (default: 100);" << endl
     << "                           with -p/-q the limit is -nparam NUM (NUM-1 rounds)" << endl

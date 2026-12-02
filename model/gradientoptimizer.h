@@ -44,7 +44,7 @@ public:
 
     /**
      * Warm start (design 6.4): identical estimated profiles of `tree`'s mixture get
-     * C-series profiles (or --ag-udm-name's, or a light jitter); no-op when the
+     * C-series/UDM profiles (or --ag-udm-name's, or a light jitter); no-op when the
      * profiles already differ. Decomposes the rate matrix and clears the partials.
      */
     static void breakSymmetry(PhyloTree *tree, bool write_info);

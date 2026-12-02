@@ -92,6 +92,7 @@ double PartitionModelPlen::optimizeParameters(int fixed_len, bool write_info, do
 //    } else {
 //        tree_lh = tree->computeLikelihood();
 //    }
+    applyStartPoints(write_info);   // --start-points of a linked +Fk model, as in the -S/-Q loop
     tree_lh = tree->computeLikelihood();
     
     cout<<"Initial log-likelihood: "<<tree_lh<<endl;

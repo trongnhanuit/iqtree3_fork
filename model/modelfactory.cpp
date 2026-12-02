@@ -1615,8 +1615,9 @@ double ModelFactory::optimizeParameters(int fixed_len, bool write_info,
 
     // --ag-gradient-check-only / --ag-dump-gradient / --ag-selftest: debug tools
     // evaluated at the initial point of the optimisation (design doc, section 7).
-    if (Params::getInstance().ag_gradient_check_only || Params::getInstance().ag_dump_gradient ||
-        Params::getInstance().ag_selftest) {
+    // a model linked across partitions is checked jointly in PartitionModel's linked step
+    if ((Params::getInstance().ag_gradient_check_only || Params::getInstance().ag_dump_gradient ||
+         Params::getInstance().ag_selftest) && !model->fixed_parameters) {
         int rc = GradientOptimizer::gradientCheckOnly(this, tree);
         if (Params::getInstance().ag_gradient_check_only || Params::getInstance().ag_selftest) {
             cout.flush();
@@ -1658,7 +1659,8 @@ double ModelFactory::optimizeParameters(int fixed_len, bool write_info,
         cur_lh = ag.optimize(fixed_len, write_info, logl_epsilon, gradient_epsilon, cur_lh);
         i = ag.rounds() + 1;               // "took i-1 rounds" below stays meaningful
     } else {
-    if (Params::getInstance().analytical_gradients && !ag_warned) {
+    // a linked model is expected under --model-joint (one per partition), so no warning
+    if (Params::getInstance().analytical_gradients && !ag_warned && ag_why != GradientOptimizer::linkedReason()) {
         outWarning("--analytical-gradients not applicable (" + ag_why + "); using standard optimizer");
         ag_warned = true;
     }

@@ -2,7 +2,7 @@
 # Test driver for the --analytical-gradients work.
 #
 # Usage:
-#   test_scripts/ag/run_ag_tests.sh <iqtree_binary> [out_dir] [--suite gradcheck|oracle|threads|quality|robust|all] [-j N] [--full]
+#   test_scripts/ag/run_ag_tests.sh <iqtree_binary> [out_dir] [--suite gradcheck|oracle|threads|quality|robust|joint|all] [-j N] [--full]
 #
 # Suites:
 #   gradcheck  --ag-gradient-check-only on a fixed set of models; PASS = exit 0
@@ -24,6 +24,10 @@
 #              cross-compatibility with the default path, ModelFinder, PMSF's
 #              site-specific pass, +I+G restarts, fault injection, concurrent
 #              partitions at 4 threads, --ag-em-repeat passes
+#   joint      -S --model-joint with a linked profile mixture (mixture_maker): the run
+#              completes, the per-partition step leaves the linked model alone, and
+#              every partition ends with the same linked model; under -p and -q the
+#              analytic linked step runs on a fixed tree and falls back otherwise
 #
 # Cases run in parallel, at most N processes at a time (default: half the cores).
 # Exit code 0 = all cases passed, 1 = a failure, 2 = usage.
@@ -44,7 +48,7 @@ for ((k=0; k<${#argv[@]}; k++)); do
     esac
 done
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
-    echo "usage: $0 <iqtree_binary> [out_dir] [--suite gradcheck|oracle|threads|quality|robust|all] [-j N] [--full]" >&2
+    echo "usage: $0 <iqtree_binary> [out_dir] [--suite gradcheck|oracle|threads|quality|robust|joint|all] [-j N] [--full]" >&2
     exit 2
 fi
 if [ "$MAXJOBS" -le 0 ]; then
@@ -542,6 +546,158 @@ robust_x_em_repeat() {   # --ag-em-repeat: the warm-up repeats its W,R,F pass, n
 
 ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat)
 
+# ---- joint suite: -S --model-joint with a linked profile mixture ----
+JOINT_ARGS="-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FMIX{C10pi1,C10pi2} --link-exchange-rates -mfopt --gtr20-model LG -n 0 -nt 1 -seed $SEED"
+
+# linked model of each partition in PREFIX.best_model.nex (the MIX{...} part, without its own +G4{alpha})
+linked_strings() { grep -E "^ *MIX\{" "$1" | sed -E 's/\}\+G4\{.*/}/' | sort -u; }
+
+robust_j_linked() {   # the run completes, no per-partition AG step, one linked model across partitions
+    # shellcheck disable=SC2086
+    "$BIN" $JOINT_ARGS --loop-model 1 -me 1 --prefix j -redo --analytical-gradients --ag-stats > j.stdout 2>&1 || { echo "  joint run failed: $(grep -m1 -E "ERROR|Assertion" j.stdout)"; return 1; }
+    [ "$(grep -c "AG stats" j.stdout)" = "0" ] || { echo "  a partition ran its own AG step on the linked model"; return 1; }
+    grep -q "not applicable (model linked" j.stdout && { echo "  per-partition warning not silenced"; return 1; }
+    [ "$(linked_strings j.best_model.nex | wc -l | tr -d ' ')" = "1" ] || { echo "  partitions ended with different linked models"; return 1; }
+    echo "  linked model shared and intact: PASS"
+}
+
+# --start-points on the +Fk shorthand: one start, distinct profiles, the same in every partition
+JOINT_FK_ARGS="-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+F2 -n 0 -nt 1 -seed $SEED --loop-model 1 -me 1 --analytical-gradients"
+# per partition, the profiles of the linked model (one "FO{...}" per class) at the start of the joint step
+robust_j_start_points() {
+    local mode n
+    for mode in warm cold; do
+        # shellcheck disable=SC2086
+        "$BIN" $JOINT_FK_ARGS --start-points $mode --prefix $mode -redo > $mode.stdout 2>&1 || { echo "  $mode run failed: $(grep -m1 -E "ERROR|Assertion" $mode.stdout)"; return 1; }
+        grep -q "Start points ($mode, --start-points): 2 profiles of .* set in all 3 partitions" $mode.stdout || { echo "  $mode start not applied"; return 1; }
+        grep -q "stopped at the round limit (1 round)" $mode.stdout || { echo "  $mode: no warning at the round limit"; return 1; }
+        [ "$(linked_strings $mode.best_model.nex | wc -l | tr -d ' ')" = "1" ] || { echo "  $mode: partitions ended with different linked models"; return 1; }
+        n=$(linked_strings $mode.best_model.nex | grep -o "FO{[^}]*}" | sort -u | wc -l | tr -d ' ')
+        [ "$n" = "2" ] || { echo "  $mode: the two profiles are not distinct"; return 1; }
+        echo "  $mode: applied, $(grep -m1 -E "^Optimal log-likelihood" $mode.stdout)"
+    done
+    grep -q "symmetry broken with C10 profiles" warm.stdout || { echo "  warm did not use C10 profiles"; return 1; }
+    echo "  start points: PASS"
+}
+
+robust_j_gradcheck() {   # summed analytic gradient vs central differences of the summed lnL
+    local spec id args
+    for spec in "fmix2_g4|$JOINT_ARGS" \
+                "fo_r2|-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+R2 --model-joint GTR20+FO -n 0 -nt 1 -seed $SEED"; do
+        id="${spec%%|*}"; args="${spec#*|}"
+        # shellcheck disable=SC2086
+        "$BIN" $args --prefix $id -redo --ag-gradient-check-only > $id.stdout 2>&1
+        local rc=$?
+        echo "  $id: exit $rc, $(grep -m1 "GRADCHECK joint" $id.stdout | cut -c1-150)"
+        [ "$rc" = "0" ] && grep -q "GRADCHECK joint .* n_fail=0" $id.stdout || return 1
+    done
+    echo "  joint gradient check: PASS"
+}
+
+# the linked model of PREFIX.mm.nex without its header comment
+mm_models() { sed -n '/^begin models;/,$p' "$1"; }
+
+robust_j_determinism() {   # 8 partitions: -T 1/4/8 give the same model (each partition tree single-threaded)
+    local t
+    for t in 1 4 8; do
+        "$BIN" -s "$WD/turtle_aa.fasta" -S "$HERE/data/turtle_aa_8.nex" -m LG+G4 --model-joint GTR20+F2 --start-points warm \
+            --loop-model 2 -n 0 -T $t -seed $SEED --prefix t$t -redo --analytical-gradients > t$t.stdout 2>&1 || { echo "  -T $t failed"; return 1; }
+    done
+    cmp -s <(mm_models t1.mm.nex) <(mm_models t4.mm.nex) && cmp -s <(mm_models t1.mm.nex) <(mm_models t8.mm.nex) \
+        || { echo "  the model differs across thread counts"; return 1; }
+    echo "  logl -T1=$(logl_of t1.iqtree) -T4=$(logl_of t4.iqtree) -T8=$(logl_of t8.iqtree); same model: PASS"
+}
+
+robust_j_quality() {   # same FMIX start: the analytic linked step ends no worse than finite differences
+    local spec id args off on
+    for spec in "fmix2|$JOINT_ARGS" "fo|-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FO --gtr20-model LG -n 0 -nt 1 -seed $SEED"; do
+        id="${spec%%|*}"; args="${spec#*|}"
+        # shellcheck disable=SC2086
+        "$BIN" $args --prefix ${id}_off -redo > ${id}_off.stdout 2>&1 || { echo "  $id flag-off run failed"; return 1; }
+        # shellcheck disable=SC2086
+        "$BIN" $args --prefix ${id}_on -redo --analytical-gradients > ${id}_on.stdout 2>&1 || { echo "  $id flag-on run failed"; return 1; }
+        ! grep -q "round limit" ${id}_on.stdout || { echo "  $id: round-limit warning on a converged run"; return 1; }
+        # the upper-bound warning names exactly the entries of the written matrix at 1e4 (fmix2: one, fo: none)
+        local capped; capped=$(awk '/^model MM[0-9]*Q* =/ { f = 1; next } f && /;/ { exit } f' ${id}_on.mm.nex | tr ' ' '\n' | awk '$1 >= 9999.99' | wc -l | tr -d ' ')
+        if [ "$capped" = "0" ]; then ! grep -q "reached the upper bound" ${id}_on.stdout
+        else grep -q "WARNING: $capped exchangeabilit.* reached the upper bound" ${id}_on.stdout; fi \
+            || { echo "  $id: upper-bound warning does not match the $capped capped entries"; return 1; }
+        off=$(logl_of ${id}_off.iqtree); on=$(logl_of ${id}_on.iqtree)
+        echo "  $id: flag-off $off, flag-on $on"
+        awk -v a="$off" -v b="$on" 'BEGIN { exit (b >= a - 0.1) ? 0 : 1 }' || { echo "  $id: analytic run worse than finite differences"; return 1; }
+    done
+    # round trip: the written model reproduces the training likelihood on the training trees
+    "$BIN" -s "$WD/turtle_aa.fasta" -S "$WD/turtle_aa.nex" -te fmix2_on.treefile -blfix -mdef fmix2_on.mm.nex -m MM2+G4 \
+        -keep-ident -nt 1 -seed $SEED --prefix rt -redo > rt.stdout 2>&1 || { echo "  round-trip run failed: $(grep -m1 ERROR rt.stdout)"; return 1; }
+    local a b; a=$(logl_of fmix2_on.iqtree); b=$(logl_of rt.iqtree)
+    echo "  round trip: training $a, reloaded $b"
+    awk -v a="$a" -v b="$b" 'BEGIN { d = a - b; if (d < 0) d = -d; t = 1e-6 * (a < 0 ? -a : a); if (t < 0.05) t = 0.05; exit (d <= t) ? 0 : 1 }' \
+        || { echo "  the model file does not reproduce the training likelihood"; return 1; }
+    echo "  quality and round trip: PASS"
+}
+
+robust_j_continue() {   # the round-limit warning's command continues from the trained model
+    # shellcheck disable=SC2086
+    "$BIN" $JOINT_FK_ARGS --start-points warm --prefix a -redo > a.stdout 2>&1 || { echo "  first run failed"; return 1; }
+    grep -q "^model MM2GTR20 = GTR20+FMIX{" a.mm.nex || { echo "  a.mm.nex has no MM2GTR20"; return 1; }
+    local cmd; cmd=$(grep -A1 "stopped at the round limit" a.stdout | tail -1 | sed -E "s#^ *iqtree3 #$BIN #")
+    case "$cmd" in "$BIN "*"--model-joint MM2GTR20"*"--loop-model 1 -pre a.cont") ;; *) echo "  no continuation command: $cmd"; return 1 ;; esac
+    eval "$cmd" > a.cont.stdout 2>&1 || { echo "  continuation failed: $(grep -m1 -E "ERROR|Assertion" a.cont.stdout)"; return 1; }
+    ! grep -q "Start points" a.cont.stdout || { echo "  the continuation reset the start"; return 1; }
+    local end start fin
+    end=$(grep -m1 "^Optimal log-likelihood" a.stdout | awk '{print $NF}')
+    start=$(grep -m1 -E "^1\. Log-likelihood" a.cont.stdout | awk '{print $NF}')
+    fin=$(grep -m1 "^Optimal log-likelihood" a.cont.stdout | awk '{print $NF}')
+    echo "  first run $end; continuation starts at $start, ends at $fin"
+    awk -v e="$end" -v s="$start" -v f="$fin" 'BEGIN { exit (s >= e - 0.1 && f >= s - 0.1) ? 0 : 1 }' \
+        || { echo "  the continuation did not start from the trained model"; return 1; }
+    echo "  continuation: PASS"
+}
+
+# edge-linked partitions: the analytic linked step runs under -p and -q on a fixed tree
+EDGE_ARGS="-s $WD/turtle_aa.fasta -m LG+G4 -n 0 -nt 1 -seed $SEED"
+edge_gradcheck() {   # prefix: exit 0 and no failed component
+    local rc=$?
+    echo "  $1: exit $rc, $(grep -m1 -E "GRADCHECK joint|ERROR|Assertion" $1.stdout | cut -c1-150)"
+    [ "$rc" = "0" ] && grep -q "GRADCHECK joint .* n_fail=0" $1.stdout
+}
+robust_j_edge_linked() {
+    local pt p rc
+    # shellcheck disable=SC2086
+    "$BIN" $EDGE_ARGS -p "$WD/turtle_aa.nex" --model-joint GTR20+FO --gtr20-model LG --prefix a -redo --ag-gradient-check-only > a.stdout 2>&1
+    edge_gradcheck a || return 1
+    for pt in -p -q; do
+        p=${pt#-}
+        # shellcheck disable=SC2086
+        "$BIN" $EDGE_ARGS $pt "$WD/turtle_aa.nex" --model-joint GTR20+F2 --start-points cold --prefix b_$p -redo \
+            --analytical-gradients --ag-gradient-check-only > b_$p.stdout 2>&1
+        edge_gradcheck b_$p || return 1
+        # two rounds (-nparam 3; -nparam 1 would give none)
+        # shellcheck disable=SC2086
+        "$BIN" $EDGE_ARGS $pt "$WD/turtle_aa.nex" --model-joint GTR20+F2 --start-points cold -nparam 3 --prefix c_$p -redo \
+            --analytical-gradients > c_$p.stdout 2>&1 || { echo "  $pt training failed: $(grep -m1 -E "ERROR|Assertion" c_$p.stdout)"; return 1; }
+        [ "$(grep -c "^Start points (cold" c_$p.stdout)" = "1" ] || { echo "  $pt: start points not applied once"; return 1; }
+        [ "$(grep "AG joint: step" c_$p.stdout | grep -c "fd fallbacks 0")" = "2" ] || { echo "  $pt: not two clean analytic joint steps"; return 1; }
+        ! grep -q "(entry restored)" c_$p.stdout || { echo "  $pt: a joint step was restored"; return 1; }
+        [ -s c_$p.mm.nex ] || { echo "  $pt: no .mm.nex"; return 1; }
+        echo "  $pt training: 2 analytic joint steps, $(grep "Current log-likelihood at step" c_$p.stdout | tail -1)"
+    done
+    # -q with a re-estimated +R: the standard optimizer's stop, before any joint step
+    "$BIN" -s "$WD/turtle_aa.fasta" -q "$WD/turtle_aa.nex" -m LG+R2 --model-joint GTR20+FO --gtr20-model LG -n 0 -nparam 2 -nt 1 -seed $SEED \
+        --prefix e -redo --analytical-gradients > e.stdout 2>&1
+    rc=$?
+    [ "$rc" != "0" ] && grep -q "Unsupported -spj" e.stdout || { echo "  -q with +R: expected the 'Unsupported -spj' stop (exit $rc)"; return 1; }
+    ! grep -q "AG joint" e.stdout || { echo "  -q with +R ran a joint step before the stop"; return 1; }
+    # a tree search: the flag falls back with the warning
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+G4 --model-joint LG+FO -n 1 -nparam 2 -nt 1 -seed $SEED --prefix d -redo \
+        --analytical-gradients > d.stdout 2>&1 || { echo "  -p tree-search run failed"; return 1; }
+    grep -q "not applicable to edge-linked partition models" d.stdout || { echo "  -p tree search: no fallback warning"; return 1; }
+    ! grep -q "AG joint" d.stdout || { echo "  -p tree search used the analytic step"; return 1; }
+    echo "  edge-linked partitions: PASS"
+}
+
+JOINT=(j_linked j_start_points j_gradcheck j_determinism j_quality j_continue j_edge_linked)
+
 throttle() { while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$MAXJOBS" ]; do sleep 1; done; }
 
 ORDER=()
@@ -570,6 +726,9 @@ if [ "$SUITE" = "quality" ] || [ "$SUITE" = "all" ]; then
 fi
 if [ "$SUITE" = "robust" ] || [ "$SUITE" = "all" ]; then
     for id in "${ROBUST[@]}"; do ORDER+=("$id"); throttle; robust_case "$id" & done
+fi
+if [ "$SUITE" = "joint" ] || [ "$SUITE" = "all" ]; then
+    for id in "${JOINT[@]}"; do ORDER+=("$id"); throttle; robust_case "$id" & done
 fi
 wait
 

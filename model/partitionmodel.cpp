@@ -18,11 +18,15 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 #include <map>
+#include <algorithm>
 #include "partitionmodel.h"
 #include "alignment/superalignment.h"
 #include "alignment/alignmentpairwise.h"
 #include "model/rategamma.h"
 #include "model/modelmarkov.h"
+#include "model/modelmixture.h"
+#include "model/gradientoptimizer.h"
+#include "model/linkedgradientoptimizer.h"
 
 PartitionModel::PartitionModel()
         : ModelFactory()
@@ -768,7 +772,29 @@ double PartitionModel::optimizeLinkedModel(bool write_info, double gradient_epsi
     
     if (verbose_mode >= VB_MAX)
         cout << "Optimizing " << model->name << " model parameters..." << endl;
-    
+
+    // --analytical-gradients (mixture_maker): the summed analytic gradient replaces finite
+    // differences; this returns before the code below, whose getVariables() would undo it
+    Params &params = Params::getInstance();
+    if (params.analytical_gradients || params.ag_gradient_check_only) {
+        LinkedGradientOptimizer *&opt = linked_ag[model->getName()];
+        if (!opt) opt = new LinkedGradientOptimizer((PhyloSuperTree*)site_rate->getTree(), model->getName());
+        string why = opt->prepare();
+        if (params.ag_gradient_check_only) {
+            // the joint check replaces the per-partition one (skipped for linked models)
+            if (!why.empty()) { cout << "ERROR: joint gradient check not possible: " << why << endl; exit(1); }
+            int n_fail = opt->gradientCheck();
+            cout.flush();
+            exit(n_fail == 0 ? 0 : 1);
+        }
+        if (why.empty())
+            return opt->step(write_info, 10.0 * params.modelEps);
+        if (!linked_ag_warned) {
+            outWarning("--analytical-gradients: the linked step of " + model->getName() + " uses finite differences (" + why + ")");
+            linked_ag_warned = true;
+        }
+    }
+
     //if (freq_type == FREQ_ESTIMATE) scaleStateFreq(false);
     
     double *variables = new double[ndim+1]; // used for BFGS numerical recipes
@@ -887,12 +913,76 @@ bool PartitionModel::isLinkedModel() {
     return Params::getInstance().link_alpha || (linked_models.size()>0);
 }
 
+void PartitionModel::applyStartPoints(bool write_info) {
+    Params &params = Params::getInstance();
+    if (!params.analytical_gradients) return;
+    PhyloSuperTree *stree = (PhyloSuperTree*)site_rate->getTree();
+    for (auto &lm : linked_models) {
+        vector<PhyloTree*> trees;
+        for (auto t : *stree)
+            if (t->getModel()->getName() == lm.first) trees.push_back(t);
+        ModelMixture *mix0 = trees.empty() ? nullptr : dynamic_cast<ModelMixture*>(trees[0]->getModel());
+        if (!mix0) continue;
+        // +Fk: every class of a copy starts at that partition's empirical frequencies;
+        // distinct profiles (an explicit FMIX start, or a resumed run) are kept as they are
+        const int S = mix0->num_states;
+        vector<ModelMarkov*> est;
+        for (size_t m = 0; m < mix0->size(); m++)
+            if (mix0->at(m)->getFreqType() == FREQ_ESTIMATE) est.push_back(mix0->at(m));
+        if (est.size() < 2) continue;
+        bool identical = true;
+        for (size_t m = 1; m < est.size() && identical; m++)
+            identical = equal(est[m]->state_freq, est[m]->state_freq + S, est[0]->state_freq);
+        if (!identical) continue;
+        if (params.start_points == "warm") {
+            GradientOptimizer::breakSymmetry(trees[0], write_info);
+        } else {
+            // pooled frequencies over the partitions sharing this model
+            size_t nall = trees[0]->aln->STATE_UNKNOWN + 1;
+            vector<size_t> sum(nall, 0), cnt(nall);
+            for (auto t : trees) {
+                t->aln->countStates(cnt.data(), 0);
+                for (size_t s = 0; s < nall; s++) sum[s] += cnt[s];
+            }
+            vector<double> emp(S);
+            trees[0]->aln->convertCountToFreq(sum.data(), emp.data());
+            GradientOptimizer::coldProfiles(trees[0], emp.data());
+        }
+        // the same natural parameters in every copy: all rate entries, raw frequencies, weights
+        vector<double> rates(mix0->at(0)->getNumRateEntries());
+        for (size_t j = 1; j < trees.size(); j++) {
+            ModelMixture *mix = dynamic_cast<ModelMixture*>(trees[j]->getModel());
+            for (size_t m = 0; m < mix0->size(); m++) {
+                mix0->at(m)->getRateMatrix(rates.data());
+                mix->at(m)->setRateMatrix(rates.data());
+                mix->at(m)->setStateFrequency(mix0->at(m)->state_freq);
+                mix->setMixtureWeight((int)m, mix0->getMixtureWeight((int)m));
+            }
+        }
+        for (auto t : trees) {
+            t->getModel()->decomposeRateMatrix();
+            if (t->getRate()->getPInvar() > 0.0) t->computePtnInvar();
+            t->clearAllPartialLH();
+        }
+        if (write_info)
+            cout << "Start points (" << params.start_points << ", --start-points): " << est.size()
+                 << " profiles of " << lm.first << " set in all " << trees.size() << " partitions" << endl;
+    }
+}
+
 double PartitionModel::optimizeParameters(int fixed_len, bool write_info, double logl_epsilon, double gradient_epsilon) {
     PhyloSuperTree *tree = (PhyloSuperTree*)site_rate->getTree();
     double prev_tree_lh = -DBL_MAX, tree_lh = 0.0;
     int ntrees = tree->size();
+    applyStartPoints(write_info);
+    // the analytic linked step: 100 alternation rounds unless --loop-model was given
+    int opt_steps = Params::getInstance().model_opt_steps;
+    if (Params::getInstance().analytical_gradients && !linked_models.empty() && !Params::getInstance().model_opt_steps_given)
+        opt_steps = max(opt_steps, 100);
+    bool converged = false;
+    double last_gain = 0.0;
 
-    for (int step = 0; step < Params::getInstance().model_opt_steps; step++) {
+    for (int step = 0; step < opt_steps; step++) {
         tree_lh = 0.0;
         if (tree->part_order.empty()) tree->computePartitionOrder();
 #ifdef _OPENMP
@@ -949,11 +1039,29 @@ double PartitionModel::optimizeParameters(int fixed_len, bool write_info, double
         if (verbose_mode >= VB_MED || write_info)
             cout << step+1 << ". Log-likelihood: " << tree_lh << endl;
 
-        if (tree_lh-logl_epsilon*10 < prev_tree_lh)
+        if (tree_lh-logl_epsilon*10 < prev_tree_lh) {
+            converged = true;
             break;
+        }
+        if (prev_tree_lh > -DBL_MAX) last_gain = tree_lh - prev_tree_lh;
         prev_tree_lh = tree_lh;
     }
-    
+    // the analytic linked path: say so when the round limit, not convergence, ended the alternation
+    if (Params::getInstance().analytical_gradients && !linked_models.empty() && !converged && write_info) {
+        string cmd;
+        for (auto &lo : linked_ag)
+            if (lo.second && cmd.empty()) cmd = lo.second->continueCommand(opt_steps);
+        outWarning("The joint estimation stopped at the round limit (" + convertIntToString(opt_steps) +
+                   (opt_steps == 1 ? " round" : " rounds") + ") before converging" +
+                   (last_gain > 0.0 ? "; the last round still gained " + convertDoubleToString(last_gain) +
+                    " (threshold " + convertDoubleToString(logl_epsilon * 10) + ")" : string()) +
+                   (cmd.empty() ? ". Rerun with more rounds, e.g. --loop-model " + convertIntToString(2 * opt_steps)
+                                : ". To continue from the trained model once this run has finished, run:\n  " + cmd));
+    }
+    if (write_info)
+        for (auto &lo : linked_ag)
+            if (lo.second) lo.second->warnRatesAtUpperBound();
+
     if (verbose_mode >= VB_MED || write_info)
 		cout << "Optimal log-likelihood: " << tree_lh << endl;
     // write linked_models
@@ -977,6 +1085,8 @@ PartitionModel::~PartitionModel()
 {
     if (partLike != nullptr)
         delete[] partLike;
+    for (auto &it : linked_ag)
+        delete it.second;
 }
 
 bool PartitionModel::isUnstableParameters() {

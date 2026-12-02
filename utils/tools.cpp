@@ -1337,6 +1337,15 @@ void parseArg(int argc, char *argv[], Params &params) {
                 params.ag_start = argv[cnt];
                 continue;
             }
+            if (strcmp(argv[cnt], "--start-points") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use --start-points <warm|cold>";
+                if (strcmp(argv[cnt], "warm") != 0 && strcmp(argv[cnt], "cold") != 0)
+                    throw "Invalid option for --start-points: use 'warm' or 'cold'";
+                params.start_points = argv[cnt];
+                continue;
+            }
             if (strcmp(argv[cnt], "--ag-udm-name") == 0) {
                 cnt++;
                 if (cnt >= argc)
@@ -1430,6 +1439,7 @@ void parseArg(int argc, char *argv[], Params &params) {
                     throw "Use " + string(argv[cnt-1]) + " <protein model name>";
                 params.gtr20_model = argv[cnt];
                 transform(params.gtr20_model.begin(), params.gtr20_model.end(), params.gtr20_model.begin(), ::toupper);
+                params.gtr20_model_given = true;
                 continue;
             }
             if (strcmp(argv[cnt], "--guess-multiplier") == 0) {
@@ -3071,6 +3081,7 @@ void parseArg(int argc, char *argv[], Params &params) {
                 if (cnt >= argc)
                     throw "Use --loop-model NUM";
                 params.model_opt_steps = convert_int(argv[cnt]);
+                params.model_opt_steps_given = true;
                 continue;
             }
             if (strcmp(argv[cnt], "--nonrev-model") == 0 || strcmp(argv[cnt], "-nonrev-model") == 0) {
@@ -5754,14 +5765,19 @@ void parseArg(int argc, char *argv[], Params &params) {
     if (params.optimize_linked_gtr && params.model_name.find("GTR") == string::npos && params.model_joint.find("GTR") == string::npos)
         outError("Must have either GTR or GTR20 as part of the model when using --link-exchange-rates.");
 
-    // Edge-linked partition models (-p/-spp, -q/-spj) never reach the model-optimisation
-    // funnel that hosts the analytical-gradient pipeline (PartitionModelPlen calls
-    // optimizeParametersOnly per partition); warn once here and fall back, never exit.
+    // Edge-linked partition models (-p/-spp, -q/-spj) host the analytical-gradient pipeline
+    // only in the linked-model step (--model-joint) and only on a fixed tree; otherwise
+    // warn once here and fall back, never exit.
     if (params.analytical_gradients && params.partition_file &&
-        (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX)) {
-        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q); using the standard optimizer.");
+        (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX) &&
+        !(params.link_model && params.min_iterations == 0)) {
+        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q) without --model-joint and a fixed tree (-te); using the standard optimizer.");
         params.analytical_gradients = false;
     }
+
+    // --start-points warm starts the linked exchangeabilities from LG unless a matrix was chosen
+    if (params.start_points == "warm" && !params.gtr20_model_given)
+        params.gtr20_model = "LG";
 
     if (params.use_nn_model && params.modelomatic)
         outError("--modelomatic option does not work with --use-nn-model.");
@@ -6190,7 +6206,13 @@ void usage_iqtree(char* argv[], bool full_command) {
     << endl << "MODEL PARAMETER OPTIMISATION (ANALYTICAL GRADIENTS):" << endl
     << "  --analytical-gradients   Exact-gradient EM+BFGS optimisation of model parameters" << endl
     << "                           (reversible models and mixtures; others use the default)" << endl
+    << "                           With -p/-q: only for --model-joint on a fixed tree" << endl
     << "  --ag-start warm|cold     Warm start from C-series/UDM profiles (default) or random" << endl
+    << "  --start-points warm|cold --model-joint GTR20+Fk: one start for all partitions," << endl
+    << "                           C-series profiles + LG (warm) or random profiles +" << endl
+    << "                           POISSON (cold, default)" << endl
+    << "  --loop-model NUM         Max. rounds of -S/-Q --model-joint (default: 100);" << endl
+    << "                           with -p/-q the limit is -nparam NUM (NUM-1 rounds)" << endl
     << "  --ag-udm-name NAME       Above 128 classes, warm-start from NAME's profiles (-mdef)" << endl
     << "  --ag-multistart NUM      Multi-start candidates (default: 0 = off; -1 for auto)" << endl
     << "  --ag-cascade on|off      Coarser EM warm-up passes before the target (default: off)" << endl
@@ -7501,6 +7523,9 @@ void Params::setDefault() {
     // defaults for new options -JD
     optimize_linked_gtr = false;
     gtr20_model = "POISSON";
+    gtr20_model_given = false;
+    model_opt_steps_given = false;
+    start_points = "cold";
     guess_multiplier = 0.75; // change from 0.5
     // rates_file = false;
     reset_method = "random"; // change from const

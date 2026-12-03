@@ -50,8 +50,11 @@ public:
      * rate model stays with its partition; exchangeability bounds relative to the
      * pinned last entry; gradient() returns the raw gradient without the floor rule,
      * which the caller applies once to the sum over partitions (see clamped()).
+     * with_rates = false leaves the R block out and keeps the usual bounds and floor rule.
      */
-    ModelParamMap(ModelFactory *factory, PhyloTree *tree, bool model_only = false);
+    ModelParamMap(ModelFactory *factory, PhyloTree *tree, bool model_only = false, bool with_rates = true);
+    /** a free exchangeability or frequency block exists */
+    bool hasModelBlocks() const { return !sblocks_.empty() || !fblocks_.empty(); }
 
     /** empty when the model is representable; otherwise a one-line reason */
     const std::string &unsupported() const { return unsupported_; }

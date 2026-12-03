@@ -29,7 +29,7 @@ inline double logit(double p) { return log(p / (1.0 - p)); }
 /* construction                                                            */
 /* ---------------------------------------------------------------------- */
 
-ModelParamMap::ModelParamMap(ModelFactory *factory, PhyloTree *tree, bool model_only)
+ModelParamMap::ModelParamMap(ModelFactory *factory, PhyloTree *tree, bool model_only, bool with_rates)
     : factory_(factory), tree_(tree), model_(tree->getModel()), rate_(tree->getRate()), model_only_(model_only) {
     nstates_ = model_->num_states;
     nmix_ = model_->getNMixtures();
@@ -134,10 +134,11 @@ ModelParamMap::ModelParamMap(ModelFactory *factory, PhyloTree *tree, bool model_
         }
     }
 
-    // ---- R block (absent in model_only mode) ------------------------------
-    pinv_free_ = !model_only_ && !rate_->isFixPInvar();
-    alpha_free_ = !model_only_ && rate_->isGammaRate() && !rate_->isFixGammaShape();
-    if (!model_only_ && rate_->isFreeRate()) {
+    // ---- R block (absent in model_only mode and without with_rates) -------
+    const bool rates = !model_only_ && with_rates;
+    pinv_free_ = rates && !rate_->isFixPInvar();
+    alpha_free_ = rates && rate_->isGammaRate() && !rate_->isFixGammaShape();
+    if (rates && rate_->isFreeRate()) {
         int d = rate_->getNDim() - (pinv_free_ ? 1 : 0);
         rates_free_ = d >= ncat_ - 1;
         props_free_ = d >= 2 * ncat_ - 2;

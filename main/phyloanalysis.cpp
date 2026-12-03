@@ -3465,8 +3465,17 @@ void startTreeReconstruction(Params &params, IQTree* &iqtree, ModelCheckpoint &m
     params.start_real_time = getRealTime();
     string best_subst_name, best_rate_name;
     map <string, vector<string> > nest_network;
+    // edge-linked partitions without a linked model: model selection runs on the default optimiser
+    const bool ag_paused = params.analytical_gradients && params.partition_file && !params.link_model &&
+        (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX);
+    if (ag_paused) params.analytical_gradients = false;
     runModelFinder(params, *iqtree, model_info, best_subst_name, best_rate_name, nest_network);
     runMixtureFinder(params, iqtree, model_info);
+    if (ag_paused) {
+        params.analytical_gradients = true;
+        if (params.dating_mf)
+            cout << "NOTE: ModelFinder ran without --analytical-gradients (edge-linked partitions)" << endl;
+    }
 
     // ModelFinder or MixtureFinder could selected a heterotachy rate model,
     // so we need to check and possibly switch the tree type

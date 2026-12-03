@@ -16,8 +16,8 @@
 #   quality    the live optimiser: the same command with the flag off and on; the
 #              final log-likelihood with the flag must be >= the default's minus a
 #              tolerance (times are reported); -Q must use the new path per
-#              partition, -p and -q the per-partition model step on a fixed tree,
-#              and a -p tree search must fall back with the warning; a simulated
+#              partition, -p and -q the per-partition model step, on a fixed tree
+#              and inside a tree search; a simulated
 #              two-profile mixture must be recovered within absolute tolerances,
 #              and warm, cold and multi-start must reach the same optimum on it;
 #              built-in UDM64/UDM128 up to K=128; --ag-udm-name above that, used if valid, else error
@@ -26,7 +26,7 @@
 #              site-specific pass, +I+G restarts, fault injection, concurrent
 #              partitions at 4 threads, --ag-em-repeat passes, the per-partition
 #              model step under -p/-q (gradient check, missing root taxon, the -q
-#              stop, the size floor, threads)
+#              stop, the size floor, threads, a tree search)
 #   joint      -S --model-joint with a linked profile mixture (mixture_maker): the run
 #              completes, the per-partition step leaves the linked model alone, and
 #              every partition ends with the same linked model; under -p and -q the
@@ -105,6 +105,7 @@ QUALITY=(
   "q_aa_lg_f2_r2_stoprule|0.1|-s $EX/aa_example.phy -m LG+F2+R2 -te $HERE/data/aa_example_lg.nwk --ag-em-stop-axes W,R,F --ag-em-stop-frac 0.001"
   "q_p_aa_fo_r3_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+R3 -n 0"
   "q_q_aa_fo_g4_fixed|0.1|-s $WD/turtle_aa.fasta -q $WD/turtle_aa.nex -m LG+FO+G4 -n 0"
+  "q_p_aa_fo_g4_search|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+G4"
 )
 QUALITY_FULL=(
   "q_p_aa_gtr20_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m GTR20+FO+G4 -n 0"
@@ -323,7 +324,7 @@ PY
     [ "$rc" = "0" ] || touch "$REP/$id.FAIL"
 }
 
-run_partitions() {   # -Q: the new path per partition; -p/-q: the model step on a fixed tree, the warning in a search
+run_partitions() {   # -Q: the new path per partition; -p/-q: the model step, in a search and on a fixed tree
     local id="q_partitions"
     local dir="$OUT_DIR/$id" rc=0
     mkdir -p "$dir"
@@ -333,10 +334,11 @@ run_partitions() {   # -Q: the new path per partition; -p/-q: the model step on 
         n=$(grep -c "AG stats" q.stdout)
         echo "  -Q: $n per-partition AG stats lines"
         [ "$n" -ge 2 ] || { echo "  -Q did not use the analytic path"; exit 1; }
-        "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+F+G4 -nt 1 -seed $SEED --prefix p -redo --analytical-gradients > p.stdout 2>&1 || { echo "  -p run failed"; exit 1; }
-        grep -q "not applicable to edge-linked partition models" p.stdout || { echo "  -p did not print the fallback warning"; exit 1; }
-        [ "$(grep -c "AG stats" p.stdout)" = "0" ] || { echo "  -p used the analytic path"; exit 1; }
-        echo "  -p: fell back with the warning"
+        "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+FO+G4 -nt 1 -seed $SEED --prefix p -redo --analytical-gradients --ag-stats > p.stdout 2>&1 || { echo "  -p search failed"; exit 1; }
+        ! grep -q "not applicable" p.stdout || { echo "  -p search printed a fallback warning"; exit 1; }
+        n=$(sed -n '/INITIALIZING CANDIDATE TREE SET/,/FINALIZING TREE SEARCH/p' p.stdout | grep -c "AG stats")
+        [ "$n" -ge 1 ] && [ "$(grep -c "AG stats" p.stdout)" -ge 6 ] || { echo "  -p search: the model step did not run inside the search"; exit 1; }
+        echo "  -p search: $(grep -c "AG stats" p.stdout) per-partition AG stats lines, $n inside the search"
         for pt in -p -q; do
             "$BIN" -s "$WD/turtle_aa.fasta" $pt "$WD/turtle_aa.nex" -m LG+FO+G4 -n 0 -nt 1 -seed $SEED --prefix fix${pt#-} -redo --analytical-gradients --ag-stats > fix${pt#-}.stdout 2>&1 || { echo "  $pt fixed-tree run failed"; exit 1; }
             n=$(grep -c "AG stats" fix${pt#-}.stdout)
@@ -597,7 +599,14 @@ robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed
             --analytical-gradients > mix$t.stdout 2>&1 || { echo "  +F2 run at $t threads failed"; return 1; }
     done
     within "$(logl_of mix1.iqtree)" "$(logl_of mix4.iqtree)" 0.01 || { echo "  +F2: -nt 1 $(logl_of mix1.iqtree), -nt 4 $(logl_of mix4.iqtree)"; return 1; }
-    echo "  +F2 per partition: -nt 1 and -nt 4 agree ($(logl_of mix1.iqtree)): PASS"
+    echo "  +F2 per partition: -nt 1 and -nt 4 agree ($(logl_of mix1.iqtree))"
+    # a tree search under -q with the root taxon missing from a partition: the step runs after NNI
+    "$BIN" -s miss.fasta -q "$WD/turtle_aa.nex" -m LG+FO+G4 -n 5 -nparam 3 -nt 1 -seed $SEED --prefix srch -redo \
+        --analytical-gradients --ag-stats > srch.stdout 2>&1 || { echo "  -q search failed: $(grep -m1 -E "ERROR|Assertion" srch.stdout)"; return 1; }
+    n=$(sed -n '/INITIALIZING CANDIDATE TREE SET/,/FINALIZING TREE SEARCH/p' srch.stdout | grep -c "^AG stats")
+    [ "$n" -ge 1 ] || { echo "  -q search: no analytic step inside the search"; return 1; }
+    ! grep "^AG stats" srch.stdout | grep -q -v " fd_fallbacks=0 " || { echo "  -q search: a finite-difference fallback"; return 1; }
+    echo "  -q search with a missing root taxon: $(grep -c "^AG stats" srch.stdout) analytic steps, $n inside the search: PASS"
 }
 
 ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat x_edge_linked)

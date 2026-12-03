@@ -77,7 +77,8 @@ CMDS=(
   "ta_lg_c10_g4|-s $WD/turtle_aa.fasta -m LG+C10+G4 -nt 1 -seed $SEED"
   "ex_te_blfix|-s $EX/example.phy -m GTR+FO+G4 -te $HERE/data/example_gtr_g.nwk -blfix -nt 1 -seed $SEED"
   "ex_part_Q|-s $EX/example.phy -Q $EX/example.nex -m GTR+G -nt 1 -seed $SEED"
-  "ex_part_p|-s $EX/example.phy -p $EX/example.nex -m GTR+G -nt 1 -seed $SEED"
+  # pl_: with the flag a -p search keeps it now (one more checkpoint key), so the flagged copy is not compared
+  "pl_p_search|-s $EX/example.phy -p $EX/example.nex -m GTR+G -nt 1 -seed $SEED"
   # B0: non-AG dfpmin callers the Phase B gate must leave untouched (added
   # before the gated fixes land, so this is a real before/after safety net)
   "ex_codon_gy|-s $EX/example.phy -st CODON -m GY -te $HERE/data/example_gtr_g.nwk -nt 1 -seed $SEED"

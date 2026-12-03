@@ -5766,12 +5766,12 @@ void parseArg(int argc, char *argv[], Params &params) {
         outError("Must have either GTR or GTR20 as part of the model when using --link-exchange-rates.");
 
     // Edge-linked partition models (-p/-spp, -q/-spj) host the analytical-gradient pipeline
-    // only in the linked-model step (--model-joint) and only on a fixed tree; otherwise
-    // warn once here and fall back, never exit.
+    // in the per-partition model step and the linked-model step, on a fixed tree only;
+    // with a tree search warn once here and fall back, never exit.
     if (params.analytical_gradients && params.partition_file &&
         (params.partition_type == BRLEN_SCALE || params.partition_type == BRLEN_FIX) &&
-        !(params.link_model && params.min_iterations == 0)) {
-        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q) without --model-joint and a fixed tree (-te); using the standard optimizer.");
+        params.min_iterations != 0) {
+        outWarning("--analytical-gradients is not applicable to edge-linked partition models (-p/-q) without a fixed tree (-te); using the standard optimizer.");
         params.analytical_gradients = false;
     }
 
@@ -6206,7 +6206,7 @@ void usage_iqtree(char* argv[], bool full_command) {
     << endl << "MODEL PARAMETER OPTIMISATION (ANALYTICAL GRADIENTS):" << endl
     << "  --analytical-gradients   Exact-gradient EM+BFGS optimisation of model parameters" << endl
     << "                           (reversible models and mixtures; others use the default)" << endl
-    << "                           With -p/-q: only for --model-joint on a fixed tree" << endl
+    << "                           With -p/-q: on a fixed tree only (-te)" << endl
     << "  --ag-start warm|cold     Warm start from C-series/UDM profiles (default) or random" << endl
     << "  --start-points warm|cold --model-joint GTR20+Fk: one start for all partitions," << endl
     << "                           C-series/UDM profiles + LG (warm) or random profiles +" << endl

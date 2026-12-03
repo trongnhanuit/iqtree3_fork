@@ -13,7 +13,8 @@
 #   A  ref (flag off)  vs new (flag off): strict identity  (always)
 #   A2 ref (flag on)   vs new (flag on):  strict identity, only with --flag-ref
 #      (the reference also supports --analytical-gradients); skipped for the
-#      jt_* cases, whose flagged behaviour this branch changes on purpose
+#      cases whose id starts with a prefix in AG_A2_SKIP (default "jt_ pl_"),
+#      whose flagged behaviour a branch changes on purpose
 #   B  new (flag off)  vs new (flag on):  identity until the flag changes
 #      behaviour; pass --expect-flag-differs (from Stage 3 on) to require that
 #      at least one flagged run DOES differ (comparator self-test).
@@ -86,6 +87,9 @@ CMDS=(
   "jt_linked_mix|-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FMIX{C10pi1,C10pi2} --link-exchange-rates -mfopt --gtr20-model LG -n 0 --loop-model 1 -me 1 -nt 1 -seed $SEED"
   # the linked step under -p (edge-linked partitions)
   "jt_p_linked|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FO --gtr20-model LG -n 0 -nparam 2 -me 1 -nt 1 -seed $SEED"
+  # the per-partition model step under edge-linked partitions (-p, -q) on a fixed tree
+  "pl_p_te|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+G4 -n 0 -nt 1 -seed $SEED"
+  "pl_q_te|-s $WD/turtle_aa.fasta -q $WD/turtle_aa.nex -m LG+FO+G4 -n 0 -nt 1 -seed $SEED"
 )
 if [ "$FULL" = "1" ]; then CMDS+=(
   "aa_lg_f4_r4|-s $EX/aa_example.phy -m LG+F4+R4 -nt 1 -seed $SEED"
@@ -129,8 +133,8 @@ compare_pair() {   # dirA dirB id -> prints DIFF lines; returns 0 identical, 1 d
 # One job = the three (four with --flag-ref) runs of one command plus its
 # comparisons. Writes report/<id>.txt and marker files A_FAIL/B_DIFF.
 job() {
-    local id="$1" args="$2" rep="$REP_DIR/$1.txt" a2=0
-    [ "$FLAG_REF" = "1" ] && [ "${id#jt_}" = "$id" ] && a2=1
+    local id="$1" args="$2" rep="$REP_DIR/$1.txt" a2=$FLAG_REF pre
+    for pre in ${AG_A2_SKIP:-jt_ pl_}; do [ "${id#$pre}" = "$id" ] || a2=0; done
     {
         echo "== $id"
         # ref and new can run concurrently; the flagged runs too.

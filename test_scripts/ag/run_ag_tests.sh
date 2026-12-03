@@ -16,14 +16,17 @@
 #   quality    the live optimiser: the same command with the flag off and on; the
 #              final log-likelihood with the flag must be >= the default's minus a
 #              tolerance (times are reported); -Q must use the new path per
-#              partition and -p must fall back with the warning; a simulated
+#              partition, -p and -q the per-partition model step on a fixed tree,
+#              and a -p tree search must fall back with the warning; a simulated
 #              two-profile mixture must be recovered within absolute tolerances,
 #              and warm, cold and multi-start must reach the same optimum on it;
 #              built-in UDM64/UDM128 up to K=128; --ag-udm-name above that, used if valid, else error
 #   robust     integration behaviour: abort/resume from the checkpoint, checkpoint
 #              cross-compatibility with the default path, ModelFinder, PMSF's
 #              site-specific pass, +I+G restarts, fault injection, concurrent
-#              partitions at 4 threads, --ag-em-repeat passes
+#              partitions at 4 threads, --ag-em-repeat passes, the per-partition
+#              model step under -p/-q (gradient check, missing root taxon, the -q
+#              stop, the size floor, threads)
 #   joint      -S --model-joint with a linked profile mixture (mixture_maker): the run
 #              completes, the per-partition step leaves the linked model alone, and
 #              every partition ends with the same linked model; under -p and -q the
@@ -100,8 +103,11 @@ QUALITY=(
   "q_aa_lg_f2_g4_te|0.1|-s $EX/aa_example.phy -m LG+F2+G4 -te $HERE/data/aa_example_lg.nwk"
   "q_dna_mix_link_te|0.1|-s $EX/example.phy -m MIX{GTR+FO,GTR+FO}+G4 --link-exchange-rates -te $HERE/data/example_gtr_g.nwk"
   "q_aa_lg_f2_r2_stoprule|0.1|-s $EX/aa_example.phy -m LG+F2+R2 -te $HERE/data/aa_example_lg.nwk --ag-em-stop-axes W,R,F --ag-em-stop-frac 0.001"
+  "q_p_aa_fo_r3_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+R3 -n 0"
+  "q_q_aa_fo_g4_fixed|0.1|-s $WD/turtle_aa.fasta -q $WD/turtle_aa.nex -m LG+FO+G4 -n 0"
 )
 QUALITY_FULL=(
+  "q_p_aa_gtr20_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m GTR20+FO+G4 -n 0"
   "q_aa_lg_f4_r4_search|0.1|-s $WD/turtle_aa.fasta -m LG+F4+R4"
   "q_aa_lg_c10_r4_search|0.1|-s $WD/turtle_aa.fasta -m LG+C10+R4"
 )
@@ -317,7 +323,7 @@ PY
     [ "$rc" = "0" ] || touch "$REP/$id.FAIL"
 }
 
-run_partitions() {   # -Q takes the new path per partition; -p falls back with the warning
+run_partitions() {   # -Q: the new path per partition; -p/-q: the model step on a fixed tree, the warning in a search
     local id="q_partitions"
     local dir="$OUT_DIR/$id" rc=0
     mkdir -p "$dir"
@@ -331,6 +337,13 @@ run_partitions() {   # -Q takes the new path per partition; -p falls back with t
         grep -q "not applicable to edge-linked partition models" p.stdout || { echo "  -p did not print the fallback warning"; exit 1; }
         [ "$(grep -c "AG stats" p.stdout)" = "0" ] || { echo "  -p used the analytic path"; exit 1; }
         echo "  -p: fell back with the warning"
+        for pt in -p -q; do
+            "$BIN" -s "$WD/turtle_aa.fasta" $pt "$WD/turtle_aa.nex" -m LG+FO+G4 -n 0 -nt 1 -seed $SEED --prefix fix${pt#-} -redo --analytical-gradients --ag-stats > fix${pt#-}.stdout 2>&1 || { echo "  $pt fixed-tree run failed"; exit 1; }
+            n=$(grep -c "AG stats" fix${pt#-}.stdout)
+            [ "$n" -ge 3 ] || { echo "  $pt on a fixed tree did not use the analytic model step"; exit 1; }
+            ! grep -q "not applicable" fix${pt#-}.stdout || { echo "  $pt on a fixed tree printed a fallback warning"; exit 1; }
+            echo "  $pt on a fixed tree: $n per-partition AG stats lines"
+        done
     ) > "$REP/$id.txt" 2>&1
     rc=$?
     (echo "== $id (exit $rc)"; cat "$REP/$id.txt") > "$REP/$id.tmp" && mv "$REP/$id.tmp" "$REP/$id.txt"
@@ -544,7 +557,50 @@ robust_x_em_repeat() {   # --ag-em-repeat: the warm-up repeats its W,R,F pass, n
     echo "  em repeat: PASS"
 }
 
-ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat)
+robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed tree
+    local r n g a f rc t
+    # in-run gradient check next to the default +I+G step (-p); tolerance above the differences' rounding noise
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+FO+I+G4 -n 0 -nparam 4 -nt 1 -seed $SEED --prefix chk_p -redo \
+        --analytical-gradients --ag-stats --ag-gradient-check 1e-3 > chk_p.stdout 2>&1 || { echo "  -p check run failed: $(grep -m1 -E "ERROR|Assertion" chk_p.stdout)"; return 1; }
+    # the same under -q with the first taxon absent from the first partition (that tree lacks the root taxon)
+    awk 'BEGIN { RS = ">"; d = sprintf("%172s", ""); gsub(/ /, "-", d) }
+         NR > 1 { n = split($0, L, "\n"); s = ""; for (i = 2; i <= n; i++) s = s L[i]; if (NR == 2) s = d substr(s, 173); print ">" L[1] "\n" s }' \
+        "$WD/turtle_aa.fasta" > miss.fasta
+    "$BIN" -s miss.fasta -q "$WD/turtle_aa.nex" -m LG+FO+G4 -n 0 -nparam 4 -nt 1 -seed $SEED --prefix chk_q -redo \
+        --analytical-gradients --ag-stats --ag-gradient-check 1e-3 > chk_q.stdout 2>&1 || { echo "  -q check run failed: $(grep -m1 -E "ERROR|Assertion" chk_q.stdout)"; return 1; }
+    for r in chk_p chk_q; do
+        n=$(grep -c "^AG stats" $r.stdout); g=$(grep -c "^GRADCHECK" $r.stdout)
+        [ "$n" -ge 3 ] && [ "$g" -ge "$n" ] || { echo "  $r: $n analytic steps, $g gradient checks"; return 1; }
+        ! grep "^GRADCHECK" $r.stdout | grep -q -v "n_fail=0 " || { echo "  $r: a gradient check failed"; return 1; }
+        ! grep "^AG stats" $r.stdout | grep -q -v -E "em_steps\(W/R/F\)=[0-9]+/0/[0-9]+ .* fd_fallbacks=0 " || { echo "  $r: a rate step or a finite-difference fallback"; return 1; }
+        echo "  $r: $n analytic steps, $g gradient checks, all clean"
+    done
+    for a in off on; do
+        f=""; [ "$a" = "on" ] && f="--analytical-gradients --ag-stats"
+        # -q with a re-estimated +R: the standard optimizer's stop, with and without the flag
+        # shellcheck disable=SC2086
+        "$BIN" -s "$WD/turtle_aa.fasta" -q "$WD/turtle_aa.nex" -m LG+FO+R2 -n 0 -nparam 3 -nt 1 -seed $SEED --prefix stop_$a -redo $f > stop_$a.stdout 2>&1
+        rc=$?
+        [ "$rc" != "0" ] && grep -q "Unsupported -spj" stop_$a.stdout || { echo "  -q with +R, flag $a: expected the 'Unsupported -spj' stop (exit $rc)"; return 1; }
+        # below the size floor (plain DNA models) the default step runs
+        # shellcheck disable=SC2086
+        "$BIN" -s "$EX/example.phy" -p "$EX/example.nex" -te "$HERE/data/example_gtr_g.nwk" -nt 1 -seed $SEED --prefix small_$a -redo $f > small_$a.stdout 2>&1 || { echo "  small-model run failed (flag $a)"; return 1; }
+    done
+    [ "$(grep -c "^AG stats" small_on.stdout)" = "0" ] && ! grep -q "not applicable" small_on.stdout || { echo "  a small model took the analytic step or warned"; return 1; }
+    [ "$(logl_of small_on.iqtree)" = "$(logl_of small_off.iqtree)" ] \
+        && [ "$(grep -m1 -o "took [0-9]* rounds" small_on.stdout)" = "$(grep -m1 -o "took [0-9]* rounds" small_off.stdout)" ] \
+        || { echo "  small models: flag on $(logl_of small_on.iqtree) differs from flag off $(logl_of small_off.iqtree)"; return 1; }
+    echo "  -q stop with +R: same with and without the flag; small models untouched: $(logl_of small_on.iqtree)"
+    # +F2 per partition: with 8 partitions and 4 threads the partitions break symmetry concurrently
+    for t in 1 4; do
+        "$BIN" -s "$WD/turtle_aa.fasta" -p "$HERE/data/turtle_aa_8.nex" -m LG+F2+G4 -n 0 -nparam 4 -nt $t -seed $SEED --prefix mix$t -redo \
+            --analytical-gradients > mix$t.stdout 2>&1 || { echo "  +F2 run at $t threads failed"; return 1; }
+    done
+    within "$(logl_of mix1.iqtree)" "$(logl_of mix4.iqtree)" 0.01 || { echo "  +F2: -nt 1 $(logl_of mix1.iqtree), -nt 4 $(logl_of mix4.iqtree)"; return 1; }
+    echo "  +F2 per partition: -nt 1 and -nt 4 agree ($(logl_of mix1.iqtree)): PASS"
+}
+
+ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat x_edge_linked)
 
 # ---- joint suite: -S --model-joint with a linked profile mixture ----
 JOINT_ARGS="-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FMIX{C10pi1,C10pi2} --link-exchange-rates -mfopt --gtr20-model LG -n 0 -nt 1 -seed $SEED"
@@ -675,7 +731,8 @@ robust_j_edge_linked() {
         # two rounds (-nparam 3; -nparam 1 would give none)
         # shellcheck disable=SC2086
         "$BIN" $EDGE_ARGS $pt "$WD/turtle_aa.nex" --model-joint GTR20+F2 --start-points cold -nparam 3 --prefix c_$p -redo \
-            --analytical-gradients > c_$p.stdout 2>&1 || { echo "  $pt training failed: $(grep -m1 -E "ERROR|Assertion" c_$p.stdout)"; return 1; }
+            --analytical-gradients --ag-stats > c_$p.stdout 2>&1 || { echo "  $pt training failed: $(grep -m1 -E "ERROR|Assertion" c_$p.stdout)"; return 1; }
+        [ "$(grep -c "^AG stats" c_$p.stdout)" = "0" ] || { echo "  $pt: a partition of the linked model took the per-partition step"; return 1; }
         [ "$(grep -c "^Start points (cold" c_$p.stdout)" = "1" ] || { echo "  $pt: start points not applied once"; return 1; }
         [ "$(grep "AG joint: step" c_$p.stdout | grep -c "fd fallbacks 0")" = "2" ] || { echo "  $pt: not two clean analytic joint steps"; return 1; }
         ! grep -q "(entry restored)" c_$p.stdout || { echo "  $pt: a joint step was restored"; return 1; }

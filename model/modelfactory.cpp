@@ -1299,8 +1299,26 @@ double ModelFactory::optimizeParametersOnly(int num_steps, double gradient_epsil
         double prev_logl = cur_logl;
         for (int step = 0; step < steps; step++) {
             double model_lh = 0.0;
-            // only optimized if model is not linked
-            model_lh = model->optimizeParameters(gradient_epsilon);
+            // --analytical-gradients under edge-linked partitions (-p/-q): one analytic polish of
+            // the substitution model replaces the default model step; the rate step below is unchanged
+            const Params &ag_params = Params::getInstance();
+            string ag_why;
+            if (ag_params.analytical_gradients && ag_params.partition_file &&
+                (ag_params.partition_type == BRLEN_SCALE || ag_params.partition_type == BRLEN_FIX) &&
+                !model->fixed_parameters && model->getNDim() >= GradientOptimizer::MODEL_STEP_MIN_NDIM &&
+                GradientOptimizer::supportsModelStep(this, ag_why)) {
+                AgSkipEmScope skip_em(this, ag_skip_em || num_steps > 2);   // EM warm-up in round 1 only
+                GradientOptimizer ag(this, true);
+                model_lh = ag.optimize(BRLEN_FIX, false, ag_params.modelEps, gradient_epsilon,
+                                       site_rate->getTree()->computeLikelihood());
+            } else {
+                if (!ag_why.empty() && !ag_warned) {
+                    GradientOptimizer::say("WARNING: --analytical-gradients not applicable (" + ag_why + "); using standard optimizer");
+                    ag_warned = true;
+                }
+                // only optimized if model is not linked
+                model_lh = model->optimizeParameters(gradient_epsilon);
+            }
 
 #ifdef _IQTREE_MPI
             // synchronize the checkpoints of the other processors

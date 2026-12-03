@@ -61,6 +61,23 @@ bool GradientOptimizer::supports(ModelFactory *factory, std::string &why) {
     return true;
 }
 
+bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &why) {
+    if (!supports(factory, why)) return false;
+    why.clear();
+    ModelParamMap map(factory, factory->site_rate->getTree(), false, false);
+    // weights only: the default step is faster
+    if (!map.hasModelBlocks()) return false;
+    // the map does not renormalise the mixture's total rate, which the tree shares with other partitions
+    ModelMixture *mix = factory->model->isMixture() ? dynamic_cast<ModelMixture*>(factory->model) : nullptr;
+    if (mix && !mix->fix_prop)
+        for (size_t m = 1; m < mix->size(); m++)
+            if (fabs(mix->at(m)->total_num_subst - mix->at(0)->total_num_subst) > 1e-6) {
+                why = "mixture with unequal class rates and free weights";
+                return false;
+            }
+    return true;
+}
+
 /* ---------------------------------------------------------------------- */
 /* helpers                                                                 */
 /* ---------------------------------------------------------------------- */
@@ -226,9 +243,9 @@ const char *GRADCHECK_HEADER = "iter\tlevel\tidx\tname\tx\tanalytic\tnumeric\tfd
 /* construction, Optimization interface                                    */
 /* ---------------------------------------------------------------------- */
 
-GradientOptimizer::GradientOptimizer(ModelFactory *factory)
-    : factory_(factory), tree_(factory->site_rate->getTree()) {
-    map_.reset(new ModelParamMap(factory, tree_));
+GradientOptimizer::GradientOptimizer(ModelFactory *factory, bool model_step)
+    : factory_(factory), tree_(factory->site_rate->getTree()), model_step_(model_step) {
+    map_.reset(new ModelParamMap(factory, tree_, false, !model_step));
     engine_.reset(new PhyloGradient(tree_));
     engine_->setNeedQ(map_->needQ());
     no_one_percent_stop_ = Params::getInstance().ag_no_one_percent_stop;
@@ -594,6 +611,7 @@ void GradientOptimizer::multiStart(bool write_info, double gradient_epsilon) {
 void GradientOptimizer::abortAfter(const string &phase) {
     Params &params = Params::getInstance();
     if (params.ag_abort_after.empty() || params.ag_abort_after != phase) return;
+    if (model_step_) return;   // per-partition step: the checkpoint keys are the supertree's
 #ifdef _OPENMP
     if (omp_in_parallel()) return;   // the checkpoint map is shared between partitions
 #endif
@@ -709,7 +727,7 @@ double GradientOptimizer::optimize(int fixed_len, bool write_info, double logl_e
                 const double before = cur_lh;
                 for (char ax : em_axes_) {
                     if (ax == 'W') cur_lh = emWeights(cur_lh);
-                    else if (ax == 'R') cur_lh = emRates(cur_lh, gradient_epsilon);
+                    else if (ax == 'R' && !model_step_) cur_lh = emRates(cur_lh, gradient_epsilon);
                     else if (ax == 'F') cur_lh = emProfilesLoop(cur_lh);
                 }
                 rounds_++;
@@ -738,7 +756,8 @@ double GradientOptimizer::optimize(int fixed_len, bool write_info, double logl_e
     logl_epsilon_ = logl_epsilon;
     double prev_lh = cur_lh;
     int phase2_rounds = 0;
-    for (int round = 1; phase2_rounds < max_rounds; round++) {
+    // the model step is one polish: the caller's round loop is the repeat
+    for (int round = 1; phase2_rounds < (model_step_ ? 1 : max_rounds); round++) {
         if (fixed_len == BRLEN_OPTIMIZE)
             tree_->optimizeAllBranches(min(round + 1, 3), logl_epsilon);
         else if (fixed_len == BRLEN_SCALE) {

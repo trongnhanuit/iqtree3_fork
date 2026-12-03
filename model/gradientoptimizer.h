@@ -28,7 +28,8 @@ class PhyloGradient;
 
 class GradientOptimizer : public Optimization {
 public:
-    explicit GradientOptimizer(ModelFactory *factory);
+    /** model_step: the step of supportsModelStep(); the map has no rate block */
+    explicit GradientOptimizer(ModelFactory *factory, bool model_step = false);
     virtual ~GradientOptimizer();
 
     /**
@@ -38,6 +39,16 @@ public:
      * default optimiser.
      */
     static bool supports(ModelFactory *factory, std::string &why);
+
+    /**
+     * The model step under edge-linked partitions (-p/-q): one polish of the substitution
+     * model's parameters at fixed branch lengths, in place of the default model step of
+     * ModelFactory::optimizeParametersOnly; rates stay with the default optimiser. False
+     * with an empty `why` when the default step should run silently.
+     */
+    static bool supportsModelStep(ModelFactory *factory, std::string &why);
+    /** below this many free model parameters the default model step is as fast (measured: 8 no gain, 19 about 4x) */
+    static const int MODEL_STEP_MIN_NDIM = 10;
 
     /** the `why` of supports() for a model linked across partitions (--model-joint) */
     static const char *linkedReason() { return "model linked across partitions"; }
@@ -154,6 +165,7 @@ private:
     long n_lh_ = 0, n_grad_ = 0, n_fd_fallback_ = 0, n_bfgs_iter_ = 0;
     long n_em_w_ = 0, n_em_r_ = 0, n_em_f_ = 0, n_em_revert_ = 0;
     bool em_enabled_ = false;
+    bool model_step_ = false;
     bool no_one_percent_stop_ = false;   // --ag-no-one-percent-stop
     long n_multistart_ = 0;
     std::string em_axes_;

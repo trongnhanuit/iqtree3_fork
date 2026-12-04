@@ -26,7 +26,7 @@
 #              site-specific pass, +I+G restarts, fault injection, concurrent
 #              partitions at 4 threads, --ag-em-repeat passes, the per-partition
 #              model step under -p/-q (gradient check, missing root taxon, the -q
-#              stop, the size floor, threads, a tree search)
+#              stop, small models, rates alone, threads, a tree search)
 #   joint      -S --model-joint with a linked profile mixture (mixture_maker): the run
 #              completes, the per-partition step leaves the linked model alone, and
 #              every partition ends with the same linked model; under -p and -q the
@@ -599,15 +599,30 @@ robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed
         "$BIN" -s "$WD/turtle_aa.fasta" -q "$WD/turtle_aa.nex" -m LG+FO+R2 -n 0 -nparam 3 -nt 1 -seed $SEED --prefix stop_$a -redo $f > stop_$a.stdout 2>&1
         rc=$?
         [ "$rc" != "0" ] && grep -q "Unsupported -spj" stop_$a.stdout || { echo "  -q with +R, flag $a: expected the 'Unsupported -spj' stop (exit $rc)"; return 1; }
-        # below the size floor (plain DNA models) the default step runs
+        # small models take the step too (HKY, GTR+G per partition), and a fixed matrix steps on its rates alone
         # shellcheck disable=SC2086
         "$BIN" -s "$EX/example.phy" -p "$EX/example.nex" -te "$HERE/data/example_gtr_g.nwk" -nt 1 -seed $SEED --prefix small_$a -redo $f > small_$a.stdout 2>&1 || { echo "  small-model run failed (flag $a)"; return 1; }
+        # shellcheck disable=SC2086
+        "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+I+G4 -n 0 -nt 1 -seed $SEED --prefix ro_$a -redo $f > ro_$a.stdout 2>&1 || { echo "  rate-only run failed (flag $a)"; return 1; }
     done
-    [ "$(grep -c "^AG stats" small_on.stdout)" = "0" ] && ! grep -q "not applicable" small_on.stdout || { echo "  a small model took the analytic step or warned"; return 1; }
-    [ "$(logl_of small_on.iqtree)" = "$(logl_of small_off.iqtree)" ] \
-        && [ "$(grep -m1 -o "took [0-9]* rounds" small_on.stdout)" = "$(grep -m1 -o "took [0-9]* rounds" small_off.stdout)" ] \
-        || { echo "  small models: flag on $(logl_of small_on.iqtree) differs from flag off $(logl_of small_off.iqtree)"; return 1; }
-    echo "  -q stop with +R: same with and without the flag; small models untouched: $(logl_of small_on.iqtree)"
+    [ "$(grep -c "^AG stats" small_on.stdout)" -ge 3 ] && ! grep -q "not applicable" small_on.stdout || { echo "  small models: no analytic step, or a warning"; return 1; }
+    awk -v a="$(logl_of small_off.iqtree)" -v b="$(logl_of small_on.iqtree)" 'BEGIN { exit (b >= a - 0.1) ? 0 : 1 }' \
+        || { echo "  small models: flag on $(logl_of small_on.iqtree) below flag off $(logl_of small_off.iqtree)"; return 1; }
+    echo "  -q stop with +R: same with and without the flag; small models: $(logl_of small_on.iqtree) against $(logl_of small_off.iqtree)"
+    r=$(grep -m1 -o "took [0-9]* rounds" ro_off.stdout | grep -o "[0-9]*"); n=$(grep -m1 -o "took [0-9]* rounds" ro_on.stdout | grep -o "[0-9]*")
+    [ "$(grep -c "^AG stats" ro_on.stdout)" -ge 3 ] && ! grep "^AG stats" ro_on.stdout | grep -q -v " parameters=2 " \
+        && [ -n "$r" ] && [ -n "$n" ] && [ "$n" -le "$r" ] && awk -v a="$(logl_of ro_off.iqtree)" -v b="$(logl_of ro_on.iqtree)" 'BEGIN { exit (b >= a - 0.1) ? 0 : 1 }' \
+        || { echo "  LG+I+G4: flag on $(logl_of ro_on.iqtree) in $n rounds, flag off $(logl_of ro_off.iqtree) in $r rounds"; return 1; }
+    echo "  LG+I+G4 (rates alone): $n rounds with the flag, $r without; $(logl_of ro_on.iqtree) against $(logl_of ro_off.iqtree)"
+    # a fixed matrix with free rates: no step in round 1, then the 4 rate parameters; nothing to estimate: silent
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+R3 -n 0 -nparam 4 -nt 1 -seed $SEED --prefix ror -redo \
+        --analytical-gradients --ag-stats > ror.stdout 2>&1 || { echo "  LG+R3 run failed"; return 1; }
+    n=$(grep -c "^AG stats" ror.stdout)
+    [ "$n" -ge 3 ] && [ "$n" -le 6 ] && ! grep "^AG stats" ror.stdout | grep -q -v " parameters=4 " || { echo "  LG+R3: $n steps, expected rounds 2 and 3 with 4 parameters"; return 1; }
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG -n 0 -nt 1 -seed $SEED --prefix none -redo \
+        --analytical-gradients --ag-stats > none.stdout 2>&1 || { echo "  LG run failed"; return 1; }
+    [ "$(grep -c "^AG stats" none.stdout)" = "0" ] && ! grep -q "not applicable" none.stdout || { echo "  LG without free parameters: a step or a warning"; return 1; }
+    echo "  LG+R3: $n steps from round 2; LG alone: no step, no warning"
     r=$(grep -m1 -o "took [0-9]* rounds" ig_off.stdout | grep -o "[0-9]*"); n=$(grep -m1 -o "took [0-9]* rounds" ig_on.stdout | grep -o "[0-9]*")
     [ -n "$r" ] && [ -n "$n" ] && [ "$n" -le "$r" ] && awk -v a="$(logl_of ig_off.iqtree)" -v b="$(logl_of ig_on.iqtree)" 'BEGIN { exit (b >= a - 0.1) ? 0 : 1 }' \
         || { echo "  -p +I+G: flag on $(logl_of ig_on.iqtree) in $n rounds, flag off $(logl_of ig_off.iqtree) in $r rounds"; return 1; }

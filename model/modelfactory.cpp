@@ -1307,17 +1307,15 @@ double ModelFactory::optimizeParametersOnly(int num_steps, double gradient_epsil
             bool ag_rates = false;
             if (ag_params.analytical_gradients && ag_params.partition_file &&
                 (ag_params.partition_type == BRLEN_SCALE || ag_params.partition_type == BRLEN_FIX) &&
-                !model->fixed_parameters && model->getNDim() >= GradientOptimizer::MODEL_STEP_MIN_NDIM &&
-                GradientOptimizer::supportsModelStep(this, ag_why, ag_rates)) {
-                // free rates (+R) join from round 2, once the partition rate holds the partition's speed
-                if (num_steps <= 2 && site_rate->isFreeRate()) ag_rates = false;
+                !model->fixed_parameters &&
+                GradientOptimizer::supportsModelStep(this, num_steps <= 2, ag_why, ag_rates)) {
                 AgSkipEmScope skip_em(this, ag_skip_em || num_steps > 2);   // EM warm-up in round 1 only
                 GradientOptimizer ag(this, true, ag_rates);
                 model_lh = ag.optimize(BRLEN_FIX, false, ag_params.modelEps, gradient_epsilon,
                                        site_rate->getTree()->computeLikelihood());
             } else {
                 if (!ag_why.empty() && !ag_warned) {
-                    GradientOptimizer::say("WARNING: --analytical-gradients not applicable (" + ag_why + "); using standard optimizer");
+                    GradientOptimizer::sayOnce("WARNING: --analytical-gradients not applicable (" + ag_why + "); using standard optimizer");
                     ag_warned = true;
                 }
                 // only optimized if model is not linked

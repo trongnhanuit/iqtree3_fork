@@ -46,10 +46,9 @@ public:
      * ModelFactory::optimizeParametersOnly. False with an empty `why` when the default step
      * should run silently. with_rates: the rate model's parameters join the polish, and the
      * default rate step is then skipped; otherwise rates stay with the default optimiser.
+     * first_round: round 1 of the edge-linked loop, where a free-rate model does not join.
      */
-    static bool supportsModelStep(ModelFactory *factory, std::string &why, bool &with_rates);
-    /** below this many free model parameters the default model step is as fast (measured: 8 no gain, 19 about 4x) */
-    static const int MODEL_STEP_MIN_NDIM = 10;
+    static bool supportsModelStep(ModelFactory *factory, bool first_round, std::string &why, bool &with_rates);
 
     /** the `why` of supports() for a model linked across partitions (--model-joint) */
     static const char *linkedReason() { return "model linked across partitions"; }
@@ -71,6 +70,8 @@ public:
     static bool eigenResidualOk(PhyloTree *tree);
     /** one line to cout, serialised across OpenMP threads */
     static void say(const std::string &line);
+    /** say() a line the first time it is given, for a warning shared by many partitions */
+    static void sayOnce(const std::string &line);
 
     /**
      * Replacement for the alternating loop of ModelFactory::optimizeParameters

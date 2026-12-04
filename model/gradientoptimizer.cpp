@@ -15,6 +15,7 @@
 #include "utils/tools.h"
 #include "utils/MPIHelper.h"
 #include <cmath>
+#include <set>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -61,13 +62,16 @@ bool GradientOptimizer::supports(ModelFactory *factory, std::string &why) {
     return true;
 }
 
-bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &why, bool &with_rates) {
+bool GradientOptimizer::supportsModelStep(ModelFactory *factory, bool first_round, std::string &why, bool &with_rates) {
     with_rates = false;
+    RateHeterogeneity *rate = factory->site_rate;
+    // nothing to estimate in this partition
+    if (factory->model->getNDim() + rate->getNDim() == 0) return false;
     if (!supports(factory, why)) return false;
     why.clear();
-    ModelParamMap map(factory, factory->site_rate->getTree(), false, false);
+    ModelParamMap map(factory, rate->getTree(), false, false);
     // weights only: the default step is faster
-    if (!map.hasModelBlocks()) return false;
+    if (!map.hasModelBlocks() && factory->model->getNDim() > 0) return false;
     // the map does not renormalise the mixture's total rate, which the tree shares with other partitions
     ModelMixture *mix = factory->model->isMixture() ? dynamic_cast<ModelMixture*>(factory->model) : nullptr;
     if (mix && !mix->fix_prop)
@@ -76,9 +80,9 @@ bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &wh
                 why = "mixture with unequal class rates and free weights";
                 return false;
             }
-    // the rate model joins the polish when the map holds all its free parameters; a free +R stays with
-    // the default step under -q (its mean-rate stop) and while its rates are equal (a stationary point)
-    RateHeterogeneity *rate = factory->site_rate;
+    // the rate model joins the polish when the map holds all its free parameters. A free +R joins from
+    // round 2 (in round 1 the partition rate does not hold the partition's speed yet), never under -q
+    // (its mean-rate stop) and not while its rates are equal (a stationary point)
     if (rate->getNDim() > 0) {
         ModelParamMap full(factory, rate->getTree());
         with_rates = full.ndim() - map.ndim() == rate->getNDim();
@@ -86,10 +90,11 @@ bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &wh
             bool equal = true;
             for (int c = 1; c < rate->getNRate(); c++)
                 if (fabs(rate->getRate(c) - rate->getRate(0)) > 1e-9) equal = false;
-            if (equal || Params::getInstance().partition_type == BRLEN_FIX) with_rates = false;
+            if (first_round || equal || Params::getInstance().partition_type == BRLEN_FIX) with_rates = false;
         }
     }
-    return true;
+    // a model without free parameters: the step holds the rate parameters alone
+    return map.hasModelBlocks() || with_rates;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -275,6 +280,16 @@ void GradientOptimizer::say(const string &line) {
 #endif
     {
         cout << line << endl;
+    }
+}
+
+void GradientOptimizer::sayOnce(const string &line) {
+#ifdef _OPENMP
+#pragma omp critical(ag_output)
+#endif
+    {
+        static set<string> said;
+        if (said.insert(line).second) cout << line << endl;
     }
 }
 

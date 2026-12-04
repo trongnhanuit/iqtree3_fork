@@ -105,10 +105,12 @@ QUALITY=(
   "q_aa_lg_f2_r2_stoprule|0.1|-s $EX/aa_example.phy -m LG+F2+R2 -te $HERE/data/aa_example_lg.nwk --ag-em-stop-axes W,R,F --ag-em-stop-frac 0.001"
   "q_p_aa_fo_r3_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+R3 -n 0"
   "q_q_aa_fo_g4_fixed|0.1|-s $WD/turtle_aa.fasta -q $WD/turtle_aa.nex -m LG+FO+G4 -n 0"
+  "q_q_aa_fo_ig4_fixed|0.1|-s $WD/turtle_aa.fasta -q $WD/turtle_aa.nex -m LG+FO+I+G4 -n 0"
   "q_p_aa_fo_g4_search|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+G4"
 )
 QUALITY_FULL=(
   "q_p_aa_gtr20_fixed|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m GTR20+FO+G4 -n 0"
+  "q_p_aa_fo_r3_search|0.1|-s $WD/turtle_aa.fasta -p $WD/turtle_aa.nex -m LG+FO+R3"
   "q_aa_lg_f4_r4_search|0.1|-s $WD/turtle_aa.fasta -m LG+F4+R4"
   "q_aa_lg_c10_r4_search|0.1|-s $WD/turtle_aa.fasta -m LG+C10+R4"
 )
@@ -577,8 +579,21 @@ robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed
         ! grep "^AG stats" $r.stdout | grep -q -v -E "em_steps\(W/R/F\)=[0-9]+/0/[0-9]+ .* fd_fallbacks=0 " || { echo "  $r: a rate step or a finite-difference fallback"; return 1; }
         echo "  $r: $n analytic steps, $g gradient checks, all clean"
     done
+    # the rate parameters join the step: alpha and p-inv from round 1 (19 frequencies + 2) ...
+    ! grep "^AG stats" chk_p.stdout | grep -q -v " parameters=21 " || { echo "  -p +I+G: a step without alpha and p-inv"; return 1; }
+    # ... free rates from round 2 under -p (3 partitions: the first 3 steps hold the frequencies only)
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+FO+R3 -n 0 -nparam 4 -nt 1 -seed $SEED --prefix fr_p -redo \
+        --analytical-gradients --ag-stats > fr_p.stdout 2>&1 || { echo "  -p +R run failed: $(grep -m1 -E "ERROR|Assertion" fr_p.stdout)"; return 1; }
+    [ "$(grep "^AG stats" fr_p.stdout | head -3 | grep -c " parameters=19 ")" = "3" ] \
+        && [ "$(grep "^AG stats" fr_p.stdout | tail -n +4 | grep -c " parameters=23 ")" -ge 3 ] \
+        && ! grep "^AG stats" fr_p.stdout | tail -n +4 | grep -q -v " parameters=23 " \
+        || { echo "  -p +R: expected 3 steps of 19 parameters, then steps of 23"; return 1; }
+    echo "  rates in the step: alpha and p-inv from round 1, free rates from round 2"
     for a in off on; do
         f=""; [ "$a" = "on" ] && f="--analytical-gradients --ag-stats"
+        # +I+G under -p: with the rates in the step the loop needs no more rounds and ends no lower
+        # shellcheck disable=SC2086
+        "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+FO+I+G4 -n 0 -nt 1 -seed $SEED --prefix ig_$a -redo $f > ig_$a.stdout 2>&1 || { echo "  +I+G run failed (flag $a)"; return 1; }
         # -q with a re-estimated +R: the standard optimizer's stop, with and without the flag
         # shellcheck disable=SC2086
         "$BIN" -s "$WD/turtle_aa.fasta" -q "$WD/turtle_aa.nex" -m LG+FO+R2 -n 0 -nparam 3 -nt 1 -seed $SEED --prefix stop_$a -redo $f > stop_$a.stdout 2>&1
@@ -593,6 +608,10 @@ robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed
         && [ "$(grep -m1 -o "took [0-9]* rounds" small_on.stdout)" = "$(grep -m1 -o "took [0-9]* rounds" small_off.stdout)" ] \
         || { echo "  small models: flag on $(logl_of small_on.iqtree) differs from flag off $(logl_of small_off.iqtree)"; return 1; }
     echo "  -q stop with +R: same with and without the flag; small models untouched: $(logl_of small_on.iqtree)"
+    r=$(grep -m1 -o "took [0-9]* rounds" ig_off.stdout | grep -o "[0-9]*"); n=$(grep -m1 -o "took [0-9]* rounds" ig_on.stdout | grep -o "[0-9]*")
+    [ -n "$r" ] && [ -n "$n" ] && [ "$n" -le "$r" ] && awk -v a="$(logl_of ig_off.iqtree)" -v b="$(logl_of ig_on.iqtree)" 'BEGIN { exit (b >= a - 0.1) ? 0 : 1 }' \
+        || { echo "  -p +I+G: flag on $(logl_of ig_on.iqtree) in $n rounds, flag off $(logl_of ig_off.iqtree) in $r rounds"; return 1; }
+    echo "  -p +I+G: $n rounds with the flag, $r without; $(logl_of ig_on.iqtree) against $(logl_of ig_off.iqtree)"
     # +F2 per partition: with 8 partitions and 4 threads the partitions break symmetry concurrently
     for t in 1 4; do
         "$BIN" -s "$WD/turtle_aa.fasta" -p "$HERE/data/turtle_aa_8.nex" -m LG+F2+G4 -n 0 -nparam 4 -nt $t -seed $SEED --prefix mix$t -redo \

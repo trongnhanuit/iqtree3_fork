@@ -643,7 +643,32 @@ robust_x_edge_linked() {   # the per-partition model step under -p/-q on a fixed
     echo "  -q search with a missing root taxon: $(grep -c "^AG stats" srch.stdout) analytic steps, $n inside the search: PASS"
 }
 
-ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat x_edge_linked)
+robust_x_weights_only() {   # a mixture with only its weights free: the standard optimizer with a warning, except beside free rates
+    local a f m WHY="not applicable (mixture with only its weights free)"
+    for a in off on; do
+        f=""; [ "$a" = "on" ] && f="--analytical-gradients --ag-stats"
+        # shellcheck disable=SC2086
+        "$BIN" -s "$EX/aa_example.phy" -m LG+C10+G4 -mwopt -te "$HERE/data/aa_example_lg.nwk" -nt 1 -seed $SEED --prefix g_$a -redo $f > g_$a.stdout 2>&1 || { echo "  +G run failed (flag $a)"; return 1; }
+        # shellcheck disable=SC2086
+        "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+C10+G4 -mwopt -n 0 -nparam 3 -nt 1 -seed $SEED --prefix p_$a -redo $f > p_$a.stdout 2>&1 || { echo "  -p run failed (flag $a)"; return 1; }
+    done
+    grep -q "$WHY" g_on.stdout && [ "$(grep -c "^AG stats" g_on.stdout)" = "0" ] || { echo "  +G: no warning, or an analytic step"; return 1; }
+    within "$(logl_of g_off.iqtree)" "$(logl_of g_on.iqtree)" 1e-4 || { echo "  +G: flag on $(logl_of g_on.iqtree), flag off $(logl_of g_off.iqtree)"; return 1; }
+    # under -p the reason is printed once for all partitions
+    [ "$(grep -c "$WHY" p_on.stdout)" = "1" ] && [ "$(grep -c "^AG stats" p_on.stdout)" = "0" ] || { echo "  -p: the warning not exactly once, or an analytic step"; return 1; }
+    within "$(logl_of p_off.iqtree)" "$(logl_of p_on.iqtree)" 1e-4 || { echo "  -p: flag on $(logl_of p_on.iqtree), flag off $(logl_of p_off.iqtree)"; return 1; }
+    echo "  +G: standard optimizer with the warning, same lnL ($(logl_of g_on.iqtree)); -p: warned once, same lnL ($(logl_of p_on.iqtree))"
+    # beside free rates the analytic path stays on one alignment; under -p the standard step, warned
+    "$BIN" -s "$EX/aa_example.phy" -m LG+C10+R3 -mwopt -te "$HERE/data/aa_example_lg.nwk" -nt 1 -seed $SEED --prefix r_on -redo \
+        --analytical-gradients --ag-stats > r_on.stdout 2>&1 || { echo "  +R run failed"; return 1; }
+    [ "$(grep -c "^AG stats" r_on.stdout)" -ge 1 ] && ! grep -q "not applicable" r_on.stdout || { echo "  +R: no analytic step, or a warning"; return 1; }
+    "$BIN" -s "$WD/turtle_aa.fasta" -p "$WD/turtle_aa.nex" -m LG+C10+R3 -mwopt -n 0 -nparam 3 -nt 1 -seed $SEED --prefix pr_on -redo \
+        --analytical-gradients --ag-stats > pr_on.stdout 2>&1 || { echo "  -p +R run failed"; return 1; }
+    [ "$(grep -c "$WHY" pr_on.stdout)" = "1" ] && [ "$(grep -c "^AG stats" pr_on.stdout)" = "0" ] || { echo "  -p +R: the warning not exactly once, or an analytic step"; return 1; }
+    echo "  +R: analytic on one alignment, standard step under -p: PASS"
+}
+
+ROBUST=(x_abort_resume x_ckp_crosscompat x_modelfinder x_pmsf x_gammai_restart x_fault x_threads_partitions x_em_repeat x_edge_linked x_weights_only)
 
 # ---- joint suite: -S --model-joint with a linked profile mixture ----
 JOINT_ARGS="-s $WD/turtle_aa.fasta -S $WD/turtle_aa.nex -m LG+G4 --model-joint GTR20+FMIX{C10pi1,C10pi2} --link-exchange-rates -mfopt --gtr20-model LG -n 0 -nt 1 -seed $SEED"

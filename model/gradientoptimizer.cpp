@@ -36,7 +36,7 @@ size_t getNextModelPos(string &s, size_t curr_pos);
 /* capability check                                                        */
 /* ---------------------------------------------------------------------- */
 
-bool GradientOptimizer::supports(ModelFactory *factory, std::string &why) {
+bool GradientOptimizer::supports(ModelFactory *factory, std::string &why, bool weights_only) {
     ModelSubst *model = factory->model;
     RateHeterogeneity *rate = factory->site_rate;
     PhyloTree *tree = rate->getTree();
@@ -59,6 +59,11 @@ bool GradientOptimizer::supports(ModelFactory *factory, std::string &why) {
     ModelParamMap map(factory, tree);
     if (!map.unsupported().empty()) { why = map.unsupported(); return false; }
     if (map.ndim() == 0) { why = "no free model parameters"; return false; }
+    // weights only: the default EM step is faster, except beside free rates
+    if (!weights_only && !map.hasModelBlocks() && model->getNDim() > 0 && !rate->isFreeRate()) {
+        why = weightsOnlyReason();
+        return false;
+    }
     return true;
 }
 
@@ -70,8 +75,8 @@ bool GradientOptimizer::supportsModelStep(ModelFactory *factory, bool first_roun
     if (!supports(factory, why)) return false;
     why.clear();
     ModelParamMap map(factory, rate->getTree(), false, false);
-    // weights only: the default step is faster
-    if (!map.hasModelBlocks() && factory->model->getNDim() > 0) return false;
+    // weights only, here with free rates too: the default step
+    if (!map.hasModelBlocks() && factory->model->getNDim() > 0) { why = weightsOnlyReason(); return false; }
     // the map does not renormalise the mixture's total rate, which the tree shares with other partitions
     ModelMixture *mix = factory->model->isMixture() ? dynamic_cast<ModelMixture*>(factory->model) : nullptr;
     if (mix && !mix->fix_prop)

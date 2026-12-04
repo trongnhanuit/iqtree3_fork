@@ -36,9 +36,10 @@ public:
      * Decide whether the analytic pipeline handles this model/tree configuration.
      * Has no lasting side effects. When it returns false, `why` holds a one-line
      * reason that the caller prints once as a NOTE before falling back to the
-     * default optimiser.
+     * default optimiser. weights_only: also accept a mixture with only its weights free,
+     * which otherwise goes to the default optimiser unless it has free rates (+R).
      */
-    static bool supports(ModelFactory *factory, std::string &why);
+    static bool supports(ModelFactory *factory, std::string &why, bool weights_only = false);
 
     /**
      * The model step under edge-linked partitions (-p/-q): one polish of the substitution
@@ -52,6 +53,7 @@ public:
 
     /** the `why` of supports() for a model linked across partitions (--model-joint) */
     static const char *linkedReason() { return "model linked across partitions"; }
+    static const char *weightsOnlyReason() { return "mixture with only its weights free"; }
 
     /**
      * Warm start (design 6.4): identical estimated profiles of `tree`'s mixture get

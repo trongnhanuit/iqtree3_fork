@@ -66,7 +66,7 @@ string LinkedGradientOptimizer::prepare() {
     checkCopiesIdentical();
     for (PhyloTree *t : trees_) {
         string why;
-        if (!GradientOptimizer::supports(t->getModelFactory(), why)) return t->aln->name + ": " + why;
+        if (!GradientOptimizer::supports(t->getModelFactory(), why, true)) return t->aln->name + ": " + why;
     }
     // maps are rebuilt for every step: a map pins each profile's largest state when built
     maps_.resize(trees_.size());

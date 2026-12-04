@@ -61,7 +61,8 @@ bool GradientOptimizer::supports(ModelFactory *factory, std::string &why) {
     return true;
 }
 
-bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &why) {
+bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &why, bool &with_rates) {
+    with_rates = false;
     if (!supports(factory, why)) return false;
     why.clear();
     ModelParamMap map(factory, factory->site_rate->getTree(), false, false);
@@ -75,6 +76,19 @@ bool GradientOptimizer::supportsModelStep(ModelFactory *factory, std::string &wh
                 why = "mixture with unequal class rates and free weights";
                 return false;
             }
+    // the rate model joins the polish when the map holds all its free parameters; a free +R stays with
+    // the default step under -q (its mean-rate stop) and while its rates are equal (a stationary point)
+    RateHeterogeneity *rate = factory->site_rate;
+    if (rate->getNDim() > 0) {
+        ModelParamMap full(factory, rate->getTree());
+        with_rates = full.ndim() - map.ndim() == rate->getNDim();
+        if (with_rates && rate->isFreeRate()) {
+            bool equal = true;
+            for (int c = 1; c < rate->getNRate(); c++)
+                if (fabs(rate->getRate(c) - rate->getRate(0)) > 1e-9) equal = false;
+            if (equal || Params::getInstance().partition_type == BRLEN_FIX) with_rates = false;
+        }
+    }
     return true;
 }
 
@@ -243,9 +257,9 @@ const char *GRADCHECK_HEADER = "iter\tlevel\tidx\tname\tx\tanalytic\tnumeric\tfd
 /* construction, Optimization interface                                    */
 /* ---------------------------------------------------------------------- */
 
-GradientOptimizer::GradientOptimizer(ModelFactory *factory, bool model_step)
+GradientOptimizer::GradientOptimizer(ModelFactory *factory, bool model_step, bool step_rates)
     : factory_(factory), tree_(factory->site_rate->getTree()), model_step_(model_step) {
-    map_.reset(new ModelParamMap(factory, tree_, false, !model_step));
+    map_.reset(new ModelParamMap(factory, tree_, false, !model_step || step_rates));
     engine_.reset(new PhyloGradient(tree_));
     engine_->setNeedQ(map_->needQ());
     no_one_percent_stop_ = Params::getInstance().ag_no_one_percent_stop;

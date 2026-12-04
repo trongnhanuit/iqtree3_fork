@@ -28,8 +28,8 @@ class PhyloGradient;
 
 class GradientOptimizer : public Optimization {
 public:
-    /** model_step: the step of supportsModelStep(); the map has no rate block */
-    explicit GradientOptimizer(ModelFactory *factory, bool model_step = false);
+    /** model_step: the step of supportsModelStep(); step_rates: its map keeps the rate block */
+    explicit GradientOptimizer(ModelFactory *factory, bool model_step = false, bool step_rates = false);
     virtual ~GradientOptimizer();
 
     /**
@@ -43,10 +43,11 @@ public:
     /**
      * The model step under edge-linked partitions (-p/-q): one polish of the substitution
      * model's parameters at fixed branch lengths, in place of the default model step of
-     * ModelFactory::optimizeParametersOnly; rates stay with the default optimiser. False
-     * with an empty `why` when the default step should run silently.
+     * ModelFactory::optimizeParametersOnly. False with an empty `why` when the default step
+     * should run silently. with_rates: the rate model's parameters join the polish, and the
+     * default rate step is then skipped; otherwise rates stay with the default optimiser.
      */
-    static bool supportsModelStep(ModelFactory *factory, std::string &why);
+    static bool supportsModelStep(ModelFactory *factory, std::string &why, bool &with_rates);
     /** below this many free model parameters the default model step is as fast (measured: 8 no gain, 19 about 4x) */
     static const int MODEL_STEP_MIN_NDIM = 10;
 

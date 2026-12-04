@@ -1300,15 +1300,19 @@ double ModelFactory::optimizeParametersOnly(int num_steps, double gradient_epsil
         for (int step = 0; step < steps; step++) {
             double model_lh = 0.0;
             // --analytical-gradients under edge-linked partitions (-p/-q): one analytic polish of
-            // the substitution model replaces the default model step; the rate step below is unchanged
+            // the substitution model replaces the default model step, and the default rate step
+            // too when the rate model's parameters join the polish (ag_rates)
             const Params &ag_params = Params::getInstance();
             string ag_why;
+            bool ag_rates = false;
             if (ag_params.analytical_gradients && ag_params.partition_file &&
                 (ag_params.partition_type == BRLEN_SCALE || ag_params.partition_type == BRLEN_FIX) &&
                 !model->fixed_parameters && model->getNDim() >= GradientOptimizer::MODEL_STEP_MIN_NDIM &&
-                GradientOptimizer::supportsModelStep(this, ag_why)) {
+                GradientOptimizer::supportsModelStep(this, ag_why, ag_rates)) {
+                // free rates (+R) join from round 2, once the partition rate holds the partition's speed
+                if (num_steps <= 2 && site_rate->isFreeRate()) ag_rates = false;
                 AgSkipEmScope skip_em(this, ag_skip_em || num_steps > 2);   // EM warm-up in round 1 only
-                GradientOptimizer ag(this, true);
+                GradientOptimizer ag(this, true, ag_rates);
                 model_lh = ag.optimize(BRLEN_FIX, false, ag_params.modelEps, gradient_epsilon,
                                        site_rate->getTree()->computeLikelihood());
             } else {
@@ -1327,7 +1331,7 @@ double ModelFactory::optimizeParametersOnly(int num_steps, double gradient_epsil
             }
 #endif
 
-            double rate_lh = site_rate->optimizeParameters(gradient_epsilon);
+            double rate_lh = ag_rates ? 0.0 : site_rate->optimizeParameters(gradient_epsilon);
 
             if (rate_lh == 0.0)
                 logl = model_lh;

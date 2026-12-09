@@ -9,6 +9,8 @@
 #include "modeldna.h"
 #include "modeldnaerror.h"
 #include "modelprotein.h"
+#include "model3di.h"
+#include "modeltea.h"
 #include "modelbin.h"
 #include "modelcodon.h"
 #include "modelmorphology.h"
@@ -3459,6 +3461,10 @@ ModelSubst* createModel(string model_str, ModelsBlock *models_block,
             model = new ModelDNAError(model_str.c_str(), model_params, freq_type, freq_params, seqerr, tree);
 	} else if (tree->aln->seq_type == SEQ_PROTEIN) {
 		model = new ModelProtein(model_str.c_str(), model_params, freq_type, freq_params, tree, models_block);
+	} else if (tree->aln->seq_type == SEQ_3DI) {
+		model = new Model3Di(model_str.c_str(), model_params, freq_type, freq_params, tree, models_block);
+	} else if (tree->aln->seq_type == SEQ_TEA) {
+		model = new ModelTea(model_str.c_str(), model_params, freq_type, freq_params, tree, models_block);
 	} else if (tree->aln->seq_type == SEQ_CODON) {
 		model = new ModelCodon(model_str.c_str(), model_params, freq_type, freq_params, tree);
 	} else if (tree->aln->seq_type == SEQ_MORPH) {
@@ -4869,10 +4875,12 @@ void ModelMixture::setBounds(double *lower_bound, double *upper_bound, bool *bou
         (*it)->setBounds(&lower_bound[dim], &upper_bound[dim], &bound_check[dim]);
         (*it)->freq_type=freq;
         //manually set these params for the restartParameters method; TODO: properly fix this -JD
-        if(phylo_tree->aln->seq_type == SEQ_PROTEIN){
+        if(phylo_tree->aln->seq_type == SEQ_PROTEIN || phylo_tree->aln->seq_type == SEQ_3DI
+           || phylo_tree->aln->seq_type == SEQ_TEA){
             for(int i=1; i<=ndim; i++){
-                bound_check[i] = true;
-                upper_bound[i] = 100;
+                bound_check[i] = Params::getInstance().optimize_restart;
+                if (phylo_tree->aln->seq_type == SEQ_PROTEIN)
+                    upper_bound[i] = 100;
             }
         }
     } else {
@@ -4884,15 +4892,17 @@ void ModelMixture::setBounds(double *lower_bound, double *upper_bound, bool *bou
             dim += (*it)->getNDim();
             if (Params::getInstance().optimize_linked_gtr && it != begin())
                 (*it)->num_params = n;
-            if (Params::getInstance().optimize_linked_gtr && it == begin() && phylo_tree->aln->seq_type == SEQ_PROTEIN) {
-                //manually set these params for the restartParameters method for protein dataset
+            if (Params::getInstance().optimize_linked_gtr && it == begin()
+                && (phylo_tree->aln->seq_type == SEQ_PROTEIN || phylo_tree->aln->seq_type == SEQ_3DI
+                    || phylo_tree->aln->seq_type == SEQ_TEA)) {
                 auto freq = (*it)->freq_type;
                 (*it)->freq_type=FREQ_USER_DEFINED;
                 int m = (*it)->getNDim();
                 (*it)->freq_type=freq;
                 for(int i=1; i<=m; i++){
-                    bound_check[i] = true;
-                    upper_bound[i] = 100;
+                    bound_check[i] = Params::getInstance().optimize_restart;
+                    if (phylo_tree->aln->seq_type == SEQ_PROTEIN)
+                        upper_bound[i] = 100;
                 }
             }
         }

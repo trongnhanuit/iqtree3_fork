@@ -1704,6 +1704,15 @@ public:
     /** minimal state frequency for optimisation, default=0.0001 */
     double min_state_freq;
 
+    /** lower bound for exchangeability-rate estimation, default=0.0001 */
+    double min_rate_exchange;
+
+    /** upper bound for exchangeability-rate estimation, default=100 */
+    double max_rate_exchange;
+
+    /** restart optimization at a parameter boundary (protein mixture), default=true */
+    bool optimize_restart;
+
 
     /**
             the number of rate categories
@@ -2436,6 +2445,9 @@ public:
         user tree file used to estimate site-specific state frequency model 
     */
     char *tree_freq_file;
+
+    /** classify amino-acid-letter data as protein/3Di/TEA, print the type, and exit */
+    bool classify_protein;
 
     /** number of threads for OpenMP version     */
     int num_threads;

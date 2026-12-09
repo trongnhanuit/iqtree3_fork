@@ -3342,6 +3342,33 @@ void parseArg(int argc, char *argv[], Params &params) {
                 continue;
             }
 
+            if (strcmp(argv[cnt], "--min-rate-exchange") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use --min-rate-exchange NUM";
+                params.min_rate_exchange = convert_double(argv[cnt]);
+                if (params.min_rate_exchange <= 0)
+                    throw "--min-rate-exchange must be positive";
+                if (params.min_rate_exchange >= 1.0)
+                    throw "--min-rate-exchange must be < 1.0";
+                continue;
+            }
+
+            if (strcmp(argv[cnt], "--max-rate-exchange") == 0) {
+                cnt++;
+                if (cnt >= argc)
+                    throw "Use --max-rate-exchange NUM";
+                params.max_rate_exchange = convert_double(argv[cnt]);
+                if (params.max_rate_exchange <= 1.0)
+                    throw "--max-rate-exchange must be > 1.0";
+                continue;
+            }
+
+            if (strcmp(argv[cnt], "--no-opt-restart") == 0) {
+                params.optimize_restart = false;
+                continue;
+            }
+
             if (strcmp(argv[cnt], "--inc-zero-freq") == 0) {
                 params.keep_zero_freq = false;
                 continue;
@@ -3923,6 +3950,11 @@ void parseArg(int argc, char *argv[], Params &params) {
 			if (strcmp(argv[cnt], "-asr") == 0 || strcmp(argv[cnt], "--ancestral") == 0) {
 				params.print_ancestral_sequence = AST_MARGINAL;
                 params.ignore_identical_seqs = false;
+				continue;
+			}
+
+			if (strcmp(argv[cnt], "--classify-protein") == 0) {
+				params.classify_protein = true;
 				continue;
 			}
 
@@ -7471,6 +7503,9 @@ void Params::setDefault() {
     freq_type = FREQ_UNKNOWN;
     keep_zero_freq = true;
     min_state_freq = MIN_FREQUENCY;
+    min_rate_exchange = 1e-4;
+    max_rate_exchange = 100;
+    optimize_restart = true;
     min_rate_cats = 2;
     num_rate_cats = 4;
     max_rate_cats = 10;
@@ -7576,6 +7611,7 @@ void Params::setDefault() {
     print_site_rate = 0;
     print_trees_site_posterior = 0;
     print_ancestral_sequence = AST_NONE;
+    classify_protein = false;
     min_ancestral_prob = 0.0;
     print_tree_lh = false;
     lambda = 1;

@@ -27,6 +27,15 @@
 #include "utils/timeutil.h" //for getRealTime()
 
 Alignment *createAlignment(string aln_file, const char *sequence_type, InputType intype, string model_name) {
+    // a 3Di or TEA model implies the corresponding data type
+    if ((!sequence_type || sequence_type[0] == 0) && !model_name.empty()) {
+        SeqType detected;
+        detectSeqType(model_name.substr(0, model_name.find('+')).c_str(), detected);
+        if (detected == SEQ_3DI)
+            sequence_type = "3DI";
+        else if (detected == SEQ_TEA)
+            sequence_type = "TEA";
+    }
     bool is_dir = isDirectory(aln_file.c_str());
     bool is_list = strchr(aln_file.c_str(), ',');
     if (!is_dir && !is_list) {
@@ -582,6 +591,16 @@ void SuperAlignment::readPartitionNexus(const Params &params) {
                 } else {
                     outError("No input data for partition ", (*it)->name);
                 }
+            }
+            // a file-based charset may store its datatype as "file: TYPE" (no range,
+            // e.g. "file: 3DI"), leaving TYPE (e.g. "3DI") in position_spec instead of
+            // sequence_type; move it across so it is not mis-parsed as a site range
+            // ("3DI" -> "Expecting integer, but found DI")
+            if (!(*it)->aln_file.empty() && (*it)->sequence_type.empty()
+                && !(*it)->position_spec.empty()
+                && Alignment::getSeqType((*it)->position_spec.c_str()) != SEQ_UNKNOWN) {
+                (*it)->sequence_type = (*it)->position_spec;
+                (*it)->position_spec.clear();
             }
             if ((*it)->model_name == "") {
                 (*it)->model_name = params.model_name;

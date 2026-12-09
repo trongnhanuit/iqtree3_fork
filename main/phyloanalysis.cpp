@@ -273,6 +273,8 @@ void reportAlignment(ofstream &out, Alignment &alignment, int nremoved_seqs) {
     case SEQ_BINARY: out << "binary"; break;
     case SEQ_DNA: out << "nucleotide"; break;
     case SEQ_PROTEIN: out << "amino-acid"; break;
+    case SEQ_3DI: out << "3Di structural"; break;
+    case SEQ_TEA: out << "TEA structural"; break;
     case SEQ_CODON: out << "codon"; break;
     case SEQ_MORPH: out << "morphological"; break;
     case SEQ_POMO: out << "PoMo"; break;
@@ -498,7 +500,7 @@ void reportLinkSubstMatrix(ostream &out, Alignment *aln, ModelSubst *m) {
         }
         out << endl << endl;
         out.unsetf(ios_base::fixed);
-    } else if (aln->seq_type == SEQ_PROTEIN && m->getNDim() > 20) {
+    } else if ((aln->seq_type == SEQ_PROTEIN || aln->seq_type == SEQ_3DI || aln->seq_type == SEQ_TEA) && m->getNDim() > 20) {
         ASSERT(m->num_states == 20);
         double full_mat[400];
 
@@ -625,22 +627,22 @@ void reportModel(ostream &out, Alignment *aln, ModelSubst *m) {
         //if (tree.aln->num_states > 4)
         out << endl;
         out.unsetf(ios_base::fixed);
-    } else if (aln->seq_type == SEQ_PROTEIN && m->getNDim() > 20) {
+    } else if ((aln->seq_type == SEQ_PROTEIN || aln->seq_type == SEQ_3DI || aln->seq_type == SEQ_TEA) && m->getNDim() > 20) {
         ASSERT(m->num_states == 20);
         out << "WARNING: This model has " << m->getNDim() + m->getNDimFreq() << " parameters that may be overfitting. Please use with caution!" << endl << endl;
         double full_mat[400];
-        
+        double state_freq[20];
+        m->getStateFrequency(state_freq);
+
         out.precision(6);
 
         if (m->isReversible()) {
-            for (i = 0, k = 0; i < m->num_states - 1; i++)
-                for (j = i + 1; j < m->num_states; j++, k++) {
-                    full_mat[i*m->num_states+j] = rate_mat[k];
-                }
+            // Q is normalised to 1 subst per unit time; Q_ji/pi_i gives the exchangeability
+            m->getQMatrix(full_mat);
             out << "Substitution parameters (lower-diagonal) and state frequencies in PAML format (can be used as input for IQ-TREE): " << endl << endl;
             for (i = 1; i < m->num_states; i++) {
                 for (j = 0; j < i; j++)
-                    out << " " << full_mat[j*m->num_states+i];
+                    out << " " << (state_freq[i] > 0.0 ? full_mat[j*m->num_states+i] / state_freq[i] : 0.0);
                 out << endl;
             }
         } else {
@@ -654,8 +656,6 @@ void reportModel(ostream &out, Alignment *aln, ModelSubst *m) {
             }
         }
         // report the frequencey array
-        double state_freq[20];
-        m->getStateFrequency(state_freq);
         for (i = 0; i < m->num_states; i++)
             out << " " << state_freq[i];
         out << endl << endl;
@@ -1505,6 +1505,8 @@ void reportPhyloAnalysis(Params &params, IQTree &tree, ModelCheckpoint &model_in
                 case SEQ_MORPH: out << "MORPH"; break;
                 case SEQ_MULTISTATE: out << "MULTI"; break;
                 case SEQ_PROTEIN: out << "AA"; break;
+                case SEQ_3DI: out << "3DI"; break;
+                case SEQ_TEA: out << "TEA"; break;
                 case SEQ_POMO: out << "POMO"; break;
                 case SEQ_UNKNOWN: out << "???"; break;
                 }

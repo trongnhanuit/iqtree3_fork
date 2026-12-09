@@ -11,6 +11,7 @@
 //
 #include "utils/tools.h"
 #include "alignment.h"
+#include "alphabet_classifier.h"
 #include "nclextra/myreader.h"
 #include <numeric>
 #include <sstream>
@@ -32,6 +33,8 @@
 using namespace Eigen;
 
 char symbols_protein[] = "ARNDCQEGHILKMFPSTWYVX"; // X for unknown AA
+char symbols_3di[]     = "ARNDCQEGHILKMFPSTWYVX"; // 3Di structural alphabet (amino-acid order, matches the matrices), X for unknown
+char symbols_tea[]     = "ARNDCQEGHILKMFPSTWYVX"; // TEA structural alphabet (amino-acid order), X for unknown
 char symbols_dna[]     = "ACGT";
 char symbols_rna[]     = "ACGU";
 //char symbols_binary[]  = "01";
@@ -1050,6 +1053,12 @@ void Alignment::computeUnknownState() {
     case SEQ_PROTEIN:
         STATE_UNKNOWN = 23;
         return;
+    case SEQ_3DI:
+        STATE_UNKNOWN = 20; // no ambiguous states in 3Di
+        return;
+    case SEQ_TEA:
+        STATE_UNKNOWN = 20; // no ambiguous states in TEA
+        return;
     case SEQ_POMO:
         if (pomo_sampling_method != SAMPLING_SAMPLED) {
             STATE_UNKNOWN = 0xffffffff; // only dummy, will be initialized later
@@ -1729,6 +1738,18 @@ void Alignment::buildStateMap(char *map) const {
         map[(unsigned char)'U'] = STATE_UNKNOWN; // 21st amino acid
         map[(unsigned char)'O'] = STATE_UNKNOWN; // 22nd amino acid
         return;
+    case SEQ_3DI:
+        for (int i = 0; i < 20; ++i) {
+            map[(int)symbols_3di[i]] = i;
+        }
+        map[(int)symbols_3di[20]] = STATE_UNKNOWN; // X
+        return;
+    case SEQ_TEA:
+        for (int i = 0; i < 20; ++i) {
+            map[(int)symbols_tea[i]] = i;
+        }
+        map[(int)symbols_tea[20]] = STATE_UNKNOWN; // X
+        return;
     case SEQ_MULTISTATE:
         for (int i = 0; i < STATE_UNKNOWN; ++i) {
             map[i] = i;
@@ -1841,6 +1862,28 @@ StateType Alignment::convertState(char state, SeqType seq_type) {
         } else {
             return STATE_UNKNOWN;
         }
+    case SEQ_3DI: // 3Di structural alphabet
+        loc = strchr(symbols_3di, state);
+        if (!loc) {
+            return STATE_INVALID; // unrecognize character
+        }
+        state = loc - symbols_3di;
+        if (state < 20) {
+            return state;
+        } else {
+            return STATE_UNKNOWN;
+        }
+    case SEQ_TEA: // TEA structural alphabet
+        loc = strchr(symbols_tea, state);
+        if (!loc) {
+            return STATE_INVALID; // unrecognize character
+        }
+        state = loc - symbols_tea;
+        if (state < 20) {
+            return state;
+        } else {
+            return STATE_UNKNOWN;
+        }
     case SEQ_MORPH: // Standard morphological character
         loc = strchr(symbols_morph, state);
 
@@ -1924,6 +1967,18 @@ char Alignment::convertStateBack(char state) {
                 return 'J';
             //		else if (state == 4+8+19) return 'B';
             //		else if (state == 32+64+19) return 'Z';
+            } else {
+                return '-';
+            }
+        case SEQ_3DI: // 3Di structural alphabet
+            if (state < 20) {
+                return symbols_3di[(int)state];
+            } else {
+                return '-';
+            }
+        case SEQ_TEA: // TEA structural alphabet
+            if (state < 20) {
+                return symbols_tea[(int)state];
             } else {
                 return '-';
             }
@@ -2072,6 +2127,10 @@ SeqType Alignment::getSeqType(const char *sequence_type) {
         user_seq_type = SEQ_PROTEIN;
     } else if (strncmp(sequence_type, "NT2AA", 5) == 0) {
         user_seq_type = SEQ_PROTEIN;
+    } else if (strcmp(sequence_type, "3DI") == 0 || strcmp(sequence_type, "3di") == 0) {
+        user_seq_type = SEQ_3DI;
+    } else if (strcmp(sequence_type, "TEA") == 0 || strcmp(sequence_type, "tea") == 0) {
+        user_seq_type = SEQ_TEA;
     } else if (strcmp(sequence_type, "NUM") == 0 || strcmp(sequence_type, "MORPH") == 0) {
         user_seq_type = SEQ_MORPH;
     } else if (strcmp(sequence_type, "TINA") == 0 || strcmp(sequence_type, "MULTI") == 0) {
@@ -2092,6 +2151,12 @@ string Alignment::getSeqTypeStr(SeqType sequence_type) {
         break;
     case SEQ_PROTEIN:
         return "PROT";
+        break;
+    case SEQ_3DI:
+        return "3DI";
+        break;
+    case SEQ_TEA:
+        return "TEA";
         break;
     case SEQ_MORPH:
         return "MORPH";
@@ -2142,6 +2207,9 @@ int Alignment::buildPattern(StrVector &sequences, char *sequence_type, int nseq,
     }
     /* now check data type */
     seq_type = detectSequenceType(sequences);
+    // classify protein-letter data as protein / 3Di / TEA
+    if (seq_type == SEQ_PROTEIN)
+        seq_type = classifyProteinLikeAlphabet(sequences);
     switch (seq_type) {
     case SEQ_BINARY:
         num_states = 2;
@@ -2154,6 +2222,14 @@ int Alignment::buildPattern(StrVector &sequences, char *sequence_type, int nseq,
     case SEQ_PROTEIN:
         num_states = 20;
         cout << "Alignment most likely contains protein sequences" << endl;
+        break;
+    case SEQ_3DI:
+        num_states = 20;
+        cout << "Alignment classified as 3Di structural data" << endl;
+        break;
+    case SEQ_TEA:
+        num_states = 20;
+        cout << "Alignment classified as TEA structural data" << endl;
         break;
     case SEQ_MORPH:
         num_states = getMorphStates(sequences);
@@ -2171,6 +2247,10 @@ int Alignment::buildPattern(StrVector &sequences, char *sequence_type, int nseq,
             "sequence data types is maintained here:\n"+ "https://iqtree.github.io/doc/Command-Reference";
         }
     }
+    if (Params::getInstance().classify_protein) {
+        cout << "Data type: " << getSeqTypeStr(seq_type) << endl;
+        exit(EXIT_SUCCESS);
+    }
     bool nt2aa = false;
     if (sequence_type && strcmp(sequence_type,"") != 0) {
         SeqType user_seq_type;
@@ -2183,6 +2263,12 @@ int Alignment::buildPattern(StrVector &sequences, char *sequence_type, int nseq,
         } else if (strcmp(sequence_type, "AA") == 0 || strcmp(sequence_type, "PROT") == 0) {
             num_states = 20;
             user_seq_type = SEQ_PROTEIN;
+        } else if (strcmp(sequence_type, "3DI") == 0 || strcmp(sequence_type, "3di") == 0) {
+            num_states = 20;
+            user_seq_type = SEQ_3DI;
+        } else if (strcmp(sequence_type, "TEA") == 0 || strcmp(sequence_type, "tea") == 0) {
+            num_states = 20;
+            user_seq_type = SEQ_TEA;
         } else if (strcmp(sequence_type, "NUM") == 0 || strcmp(sequence_type, "MORPH") == 0) {
             num_states = getMorphStates(sequences);
             user_seq_type = SEQ_MORPH;
@@ -3538,6 +3624,8 @@ void Alignment::printNexus(ostream &out, bool append, const char *aln_site_list,
         case SEQ_MULTISTATE:
             out << "standard"; break;
         case SEQ_PROTEIN:
+        case SEQ_3DI:
+        case SEQ_TEA:
             out << "protein"; break;
         default:
             outError("Unspported datatype for NEXUS file");

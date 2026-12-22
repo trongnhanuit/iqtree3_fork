@@ -54,8 +54,8 @@ if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     echo "usage: $0 <iqtree_binary> [out_dir] [--suite gradcheck|oracle|threads|quality|robust|joint|all] [-j N] [--full]" >&2
     exit 2
 fi
+NCPU=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) )
 if [ "$MAXJOBS" -le 0 ]; then
-    NCPU=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) )
     MAXJOBS=$(( NCPU / 2 )); [ "$MAXJOBS" -lt 1 ] && MAXJOBS=1
 fi
 BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
@@ -722,14 +722,15 @@ robust_j_gradcheck() {   # summed analytic gradient vs central differences of th
 mm_models() { sed -n '/^begin models;/,$p' "$1"; }
 
 robust_j_determinism() {   # 8 partitions: -T 1/4/8 give the same model (each partition tree single-threaded)
-    local t
-    for t in 1 4 8; do
+    local t ts="1 4 8" out="  logl"
+    [ "$NCPU" -lt 8 ] && ts="1 4"   # IQ-TREE refuses -T above the core count (CI runners have 4 cores)
+    for t in $ts; do
         "$BIN" -s "$WD/turtle_aa.fasta" -S "$HERE/data/turtle_aa_8.nex" -m LG+G4 --model-joint GTR20+F2 --start-points warm \
             --loop-model 2 -n 0 -T $t -seed $SEED --prefix t$t -redo --analytical-gradients > t$t.stdout 2>&1 || { echo "  -T $t failed"; return 1; }
+        cmp -s <(mm_models t1.mm.nex) <(mm_models t$t.mm.nex) || { echo "  the model differs across thread counts"; return 1; }
+        out="$out -T$t=$(logl_of t$t.iqtree)"
     done
-    cmp -s <(mm_models t1.mm.nex) <(mm_models t4.mm.nex) && cmp -s <(mm_models t1.mm.nex) <(mm_models t8.mm.nex) \
-        || { echo "  the model differs across thread counts"; return 1; }
-    echo "  logl -T1=$(logl_of t1.iqtree) -T4=$(logl_of t4.iqtree) -T8=$(logl_of t8.iqtree); same model: PASS"
+    echo "$out; same model: PASS"
 }
 
 robust_j_quality() {   # same FMIX start: the analytic linked step ends no worse than finite differences

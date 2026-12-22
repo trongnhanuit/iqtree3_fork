@@ -209,13 +209,13 @@ struct CheckStats { int n_fail = 0, n_noisy = 0; double max_rel = 0.0; string wo
 // A row whose two central-difference estimates disagree with each other by
 // more than they disagree with the analytic value is limited by rounding in
 // the likelihood (tiny gradients after a 20x20 eigendecomposition); it is
-// counted as noisy, not as a failure.
-void judgeRow(CheckRow &r, double tol, double gmax, CheckStats &st) {
+// counted as noisy, not as a failure. fd_floor: the two estimates can agree by chance.
+void judgeRow(CheckRow &r, double tol, double gmax, double fd_floor, CheckStats &st) {
     r.rel = relErr(r.analytic, r.rich, gmax);
-    double fd_noise = fabs(r.fd_h - r.fd_h2);
+    double fd_noise = max(4.0 * fabs(r.fd_h - r.fd_h2), fd_floor);
     r.noisy = false;
     r.pass = std::isfinite(r.analytic) && r.rel <= tol;
-    if (!r.pass && std::isfinite(r.analytic) && fabs(r.analytic - r.rich) <= 4.0 * fd_noise) { r.pass = true; r.noisy = true; st.n_noisy++; }
+    if (!r.pass && std::isfinite(r.analytic) && fabs(r.analytic - r.rich) <= fd_noise) { r.pass = true; r.noisy = true; st.n_noisy++; }
     if (!r.pass) st.n_fail++;
     if (r.rel > st.max_rel && !r.noisy) { st.max_rel = r.rel; st.worst = r.name; }
 }
@@ -243,7 +243,7 @@ void paramRows(ModelParamMap &map, PhyloTree *tree, const vector<double> &theta,
         r.fd_h = (lh[0] - lh[1]) / (2 * h);
         r.fd_h2 = (lh[2] - lh[3]) / h;
         r.rich = (4 * r.fd_h2 - r.fd_h) / 3;
-        judgeRow(r, tol, gmax, st);
+        judgeRow(r, tol, gmax, GradientOptimizer::fdRounding(lh[0], h), st);
         rows.push_back(r);
     }
     map.unpack(theta);
@@ -1182,7 +1182,7 @@ int GradientOptimizer::gradientCheckOnly(ModelFactory *factory, PhyloTree *tree)
 
         // "numeric" = Richardson-extrapolated central difference (the user-facing
         // comparison); the Newton derivative is reported as an extra column.
-        judgeRow(r, tol, gmax, st);
+        judgeRow(r, tol, gmax, GradientOptimizer::fdRounding(lh[0], h), st);
         rows.push_back(r);
     }
 

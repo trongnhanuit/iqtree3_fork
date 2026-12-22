@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <cfloat>
+#include <cmath>
 #include "utils/optimization.h"
 #include "utils/tools.h"
 
@@ -54,6 +56,9 @@ public:
     /** the `why` of supports() for a model linked across partitions (--model-joint) */
     static const char *linkedReason() { return "model linked across partitions"; }
     static const char *weightsOnlyReason() { return "mixture with only its weights free"; }
+
+    /** rounding error of a central difference of lnL with step h: the least noise a gradient check allows */
+    static double fdRounding(double lnl, double h) { return 100.0 * DBL_EPSILON * std::fabs(lnl) / h; }
 
     /**
      * Warm start (design 6.4): identical estimated profiles of `tree`'s mixture get
